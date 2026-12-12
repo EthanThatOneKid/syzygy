@@ -154,7 +154,10 @@ function fillFromSchema(
   // Typed values first (they are unambiguous), free text last.
   const freeText: [string, JSONSchema7][] = [];
   for (const [name, prop] of properties) {
-    const type = Array.isArray(prop.type) ? prop.type[0] : prop.type;
+    // A nullable type such as ["string", "null"] is filled as its non-null type.
+    const type = Array.isArray(prop.type)
+      ? prop.type.find((t: string) => t !== "null")
+      : prop.type;
     // An optional argument is filled only from strong evidence (an enum value);
     // any stray number would otherwise land in, say, an optional limit.
     if (!required.has(name) && !Array.isArray(prop.enum)) continue;
@@ -162,8 +165,12 @@ function fillFromSchema(
       const pick = enumPicks.get(name);
       if (pick) take(name, pick.start, pick.end, pick.value);
     } else if (type === "number" || type === "integer") {
+      // A whole number, not part of one: no "5" from "3.5" and no "-19" from
+      // "COVID-19". A sign counts only when no word comes right before it.
       const m = firstFree(
-        type === "integer" ? /-?\b\d+\b(?!\.\d)/g : /-?\d+(?:\.\d+)?/g,
+        type === "integer"
+          ? /(?<![\w.]|\w-)(?:(?<!\w)-)?\d+(?!\w|\.\d)/g
+          : /(?<![\w.]|\w-)(?:(?<!\w)-)?(?:\d+(?:\.\d+)?|\.\d+)(?!\w|\.\d)/g,
       );
       if (m) take(name, m.index!, m.index! + m[0].length, Number(m[0]));
     } else if (type === "boolean") {
@@ -177,7 +184,12 @@ function fillFromSchema(
         );
     } else if (type === "array" && isNumberArray(prop)) {
       const m = firstFree(/\[([^\]]*)\]/g);
-      const numbers = m?.[1].split(",").map((n) => Number(n.trim()));
+      // "[]" is an empty list, and a trailing comma adds nothing.
+      const numbers = m?.[1]
+        .split(",")
+        .map((n) => n.trim())
+        .filter((n) => n !== "")
+        .map(Number);
       if (m && numbers && !numbers.some(Number.isNaN))
         take(name, m.index!, m.index! + m[0].length, numbers);
     } else if (type === "string" && prop.pattern) {
@@ -201,7 +213,9 @@ function fillFromSchema(
   const vocabulary = toolVocabulary(tool);
   for (const [name] of freeText) {
     if (!required.has(name)) continue;
-    const quoted = firstFree(/"([^"]+)"|'([^']+)'|`([^`]+)`/g);
+    // A single quote opens only after a non-word character, so the
+    // apostrophes in "Bob's" and "don't" are not quotes.
+    const quoted = firstFree(/"([^"]+)"|(?<!\w)'([^']+)'(?!\w)|`([^`]+)`/g);
     if (quoted) {
       const inner = quoted[1] ?? quoted[2] ?? quoted[3];
       const start = quoted.index! + 1;
@@ -241,7 +255,9 @@ function longestSpan(
   const tokens = tokenize(request);
   let best: ArgumentSpan | null = null;
   for (let i = 0; i < tokens.length; i++) {
-    for (let j = tokens.length - 1; j >= i; j--) {
+    // At most 64 tokens: patterns describe ids and codes, not paragraphs, and
+    // the bound keeps a long request from taking cubic time.
+    for (let j = Math.min(tokens.length, i + 64) - 1; j >= i; j--) {
       const start = tokens[i].start;
       const end = tokens[j].end;
       if (best && end - start <= best.end - best.start) break;

@@ -36,6 +36,10 @@ export type Reader<T = string> = {
   accept: (text: string) => T | null;
   /** False when the span [i, j] of `pieces` is only part of what was meant. */
   guard?: (pieces: Piece[], i: number, j: number) => boolean;
+  /** Which pieces a span may start and end at. Prunes the search. */
+  edge?: (piece: Piece, side: "start" | "end") => boolean;
+  /** The longest span tried, in pieces (default 64): keeps long requests fast. */
+  maxPieces?: number;
 };
 
 export type Reading<T> = {
@@ -46,16 +50,32 @@ export type Reading<T> = {
   text: string;
 };
 
-const LEXEME =
-  /\[[^\]]*\]|\d+(?:\.\d+)?(?:\/\d+)?|[A-Za-z]+(?:[-'][A-Za-z]+)*|->|=>|\S/g;
+/**
+ * A number may carry a sign when no word or closing bracket comes right before
+ * it ("-> -3", but not "COVID-19" or "5-3"), thousands separators ("1,000")
+ * and a leading decimal point (".5").
+ */
+const NUMBER = String.raw`(?:(?<![\w)\]])-)?(?:\d{1,3}(?:,\d{3})+(?![\d.])|\d+(?:\.\d+)?|\.\d+)(?:\/\d+)?`;
+const LEXEME = new RegExp(
+  String.raw`\[[^\]]*\]|${NUMBER}|[A-Za-z]+(?:[-'][A-Za-z]+)*|->|=>|\S`,
+  "g",
+);
 
 export function lex(request: string): Piece[] {
   return [...request.matchAll(LEXEME)].map((m) => ({
-    // A list is written one way, whatever its spacing: "[1, 2]" -> "[1,2]".
-    text: m[0].startsWith("[") ? m[0].replace(/\s+/g, "") : m[0],
+    text: canonicalLexeme(m[0]),
     start: m.index!,
     end: m.index! + m[0].length,
   }));
+}
+
+function canonicalLexeme(text: string): string {
+  // A list is written one way, whatever its spacing: "[1, 2]" -> "[1,2]".
+  if (text.startsWith("[")) return text.replace(/\s+/g, "");
+  // "1,000" -> "1000", ".5" -> "0.5".
+  if (/^-?[\d.]/.test(text))
+    return text.replace(/,/g, "").replace(/^(-?)\./, "$10.");
+  return text;
 }
 
 /** Apply rule sets in order. Each set runs left to right until nothing changes. */
@@ -63,7 +83,10 @@ export function rewrite(pieces: Piece[], ruleSets: RuleSet[]): Piece[] {
   let out = pieces;
   for (const set of ruleSets) {
     const next: Piece[] = [...out];
-    for (let i = 0, guard = 0; i < next.length && guard < 10_000; guard++) {
+    // Rules that make progress never reach this bound; it only stops a rule
+    // that keeps rewriting the same piece.
+    const limit = 16 * (next.length + 1);
+    for (let i = 0, steps = 0; i < next.length && steps < limit; steps++) {
       let changed = false;
       for (const rule of set.rules) {
         const r = rule.apply(next, i);
@@ -96,12 +119,16 @@ export function render(pieces: Piece[], i = 0, j = pieces.length - 1): string {
 /** The longest span of the request that the reader accepts, after rewriting. */
 export function read<T>(request: string, reader: Reader<T>): Reading<T> | null {
   const pieces = rewrite(lex(request), reader.ruleSets);
+  const maxPieces = reader.maxPieces ?? 64;
+  const edge = reader.edge ?? (() => true);
   let best: Reading<T> | null = null;
   for (let i = 0; i < pieces.length; i++) {
-    for (let j = pieces.length - 1; j >= i; j--) {
+    if (!edge(pieces[i], "start")) continue;
+    for (let j = Math.min(pieces.length, i + maxPieces) - 1; j >= i; j--) {
       const start = pieces[i].start;
       const end = pieces[j].end;
       if (best && end - start <= best.end - best.start) break;
+      if (!edge(pieces[j], "end")) continue;
       const canonical = render(pieces, i, j);
       const value = reader.accept(canonical);
       if (value === null) continue;

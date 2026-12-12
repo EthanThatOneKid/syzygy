@@ -23,7 +23,7 @@ export function normalizeWord(word: string): string {
   let w = word.toLowerCase();
   // Singular. Short words ("is", "gas", "lbs") are left alone.
   if (w.length > 4 && w.endsWith("ies")) w = w.slice(0, -3) + "y";
-  else if (w.length > 4 && /(s|x|z|ch|sh)es$/.test(w)) w = w.slice(0, -2);
+  else if (w.length > 4 && /(ss|x|z|ch|sh)es$/.test(w)) w = w.slice(0, -2);
   else if (w.length > 3 && w.endsWith("s") && !/(ss|us|is)$/.test(w))
     w = w.slice(0, -1);
   // UK to US. Length limits keep "more", "four" and "rise" unchanged.

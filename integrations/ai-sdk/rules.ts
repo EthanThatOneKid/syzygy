@@ -125,7 +125,7 @@ const DENOMINATORS: Record<string, number> = {
 export const isInteger = (p: Piece) => /^\d+$/.test(p.text);
 /** A number, a fraction, or a parenthesized expression a rule produced. */
 export const isNumber = (p: Piece) =>
-  /^\d+(?:\.\d+)?(?:\/\d+)?$/.test(p.text) || /^\(.*\)$/.test(p.text);
+  /^-?\d+(?:\.\d+)?(?:\/\d+)?$/.test(p.text) || /^\(.*\)$/.test(p.text);
 const isDenominator = (p: Piece) => word(p) in DENOMINATORS;
 
 export const FRACTION_WORDS: RuleSet = {
@@ -266,6 +266,9 @@ export const MATH_READER: Reader<string> = {
     }
   },
   guard: partialParseGuard(),
+  // An expression starts with a digit, ".", "(" or "-", and ends with a digit
+  // or ")". Pieces the rules built ("6 * 7") count by their own ends.
+  edge: (p, side) => (side === "start" ? /^[-(.\d]/ : /[\d)]$/).test(p.text),
 };
 
 const isList = (p: Piece) => /^\[.*\]$/.test(p.text);
@@ -312,6 +315,10 @@ export const FUNCTION_EXAMPLE_SEPARATORS: RuleSet = {
 export const SYNTH_READER: Reader<SynthExample[]> = {
   purpose: "input/output examples of a function",
   ruleSets: [FUNCTION_EXAMPLE_NOTATION, FUNCTION_EXAMPLE_SEPARATORS],
+  // Examples start at a list and end at a number.
+  edge: (p, side) =>
+    side === "start" ? p.text.startsWith("[") : /\d$/.test(p.text),
+  maxPieces: 400,
   accept: (text) => {
     if (!text.includes("->")) return null;
     try {
