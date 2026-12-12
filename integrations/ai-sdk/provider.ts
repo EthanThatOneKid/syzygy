@@ -235,7 +235,11 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
     return {
       content: [{ type: "text", text: result.text, citations }],
       finishReason: {
-        unified: result.stopReason === "max-tokens" ? "length" : "stop",
+        unified:
+          result.stopReason === "max-tokens" ||
+          result.stopReason === "sentence-complete"
+            ? "length"
+            : "stop",
         raw: result.stopReason,
       },
       usage: usage(inputTokens, tokenize(result.text).length),
@@ -278,12 +282,20 @@ function readPrompt(options: LanguageModelV4CallOptions): {
     if (m.role === "user") last = i;
   });
   const context: SourceDocument[] = [];
+  // Document ids must be unique: the engine looks a document up by id to copy
+  // the gap between two of its spans. A repeat gets "#2", "#3", ...
+  const seen = new Map<string, number>();
+  const uniqueId = (id: string) => {
+    const n = (seen.get(id) ?? 0) + 1;
+    seen.set(id, n);
+    return n === 1 ? id : `${id}#${n}`;
+  };
   const toolResults: ToolResultDoc[] = [];
   let request = "";
   let nonText = false;
   prompt.forEach((message, i) => {
     if (message.role === "system") {
-      context.push({ id: "system", text: message.content });
+      context.push({ id: uniqueId("system"), text: message.content });
       return;
     }
     if (message.role === "tool") {
@@ -291,7 +303,7 @@ function readPrompt(options: LanguageModelV4CallOptions): {
         for (const part of message.content) {
           if (part.type === "tool-result") {
             toolResults.push({
-              id: `tool:${part.toolName}`,
+              id: uniqueId(`tool:${part.toolName}`),
               text: renderOutput(part.output),
             });
           }
