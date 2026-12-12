@@ -2,19 +2,23 @@
   "name": "syzygy-ai-sdk",
   "version": "0.1.0",
   "private": true,
-  "description": "Syzygy for the Vercel AI SDK: cited, verified tools an LLM can call",
+  "description": "Syzygy for the Vercel AI SDK: cited, verified tools, and a zero-weights model that calls tools",
   "license": "MIT",
   "type": "module",
   "exports": "./mod.ts",
   "scripts": {
     "check": "bun check",
+    "eval": "bun run eval.ts",
     "example": "bun run example.ts",
+    "example:model": "bun run example-model.ts",
     "test": "bun test"
   },
   "peerDependencies": {
+    "@ai-sdk/provider": "^4",
     "ai": "^7"
   },
   "devDependencies": {
+    "@ai-sdk/provider": "^4.0.40",
     "ai": "^7.1.5"
   }
 }
