@@ -36,7 +36,10 @@ tool, continue text from the corpus, and refuse. No API key is needed.
    parsers. Pass your own with `createSyzygy({ engine, toolParsers })`: each
    one turns a request into a tool input, or returns null. The longest parse
    wins. See [Reading arguments in words](#reading-arguments-in-words).
-2. **Schema.** Other tools are scored by the keywords they share with the
+2. **Examples.** A tool can list example requests, with blanks for its
+   arguments. The example sharing the longest run of words with the request
+   wins. See [Routing by example requests](#routing-by-example-requests).
+3. **Schema.** Other tools are scored by the keywords they share with the
    request: name, description, property names, enum values and
    `inputExamples`. Required arguments are then filled by type, from an enum
    value in the request, a number, `true`/`false`, a `[..]` list, a
@@ -57,7 +60,7 @@ tool, continue text from the corpus, and refuse. No API key is needed.
      number or "from" fills the source-like one. So "how many feet are in 3
      meters" gives `from: "meters"`, `to: "feet"`.
 
-3. **Call** the best tool whose required arguments are all filled. Each
+4. **Call** the best tool whose required arguments are all filled. Each
    argument's `[start, end)` position in the request is in
    `providerMetadata.syzygy.arguments`. If no tool fits, syzygy continues the
    text from the corpus, which usually means a refusal.
@@ -101,15 +104,20 @@ declared as aliases.
   flatters the router.
 - **holdout** (#7): never tuned against. Treat this one as the real score.
 
-| holdout             | Exact wording | Reworded | Wrong calls | Out of scope, no call |
-| ------------------- | ------------- | -------- | ----------- | --------------------- |
-| v0.3.0 (before #10) | 18/20         | 1/24     | 6/44        | 6/6                   |
-| + #10, aliases      | 19/20         | 6/24     | 4/44        | 6/6                   |
-| + #11, schema only  | 19/20         | 7/24     | 1/44        | 6/6                   |
-| + #11, aliases      | 19/20         | 11/24    | 1/44        | 6/6                   |
+| holdout                     | Exact wording | Reworded | Wrong calls | Out of scope, no call |
+| --------------------------- | ------------- | -------- | ----------- | --------------------- |
+| v0.3.0 (before #10)         | 18/20         | 1/24     | 6/44        | 6/6                   |
+| + #10, aliases              | 19/20         | 6/24     | 4/44        | 6/6                   |
+| + #11, aliases              | 19/20         | 11/24    | 1/44        | 6/6                   |
+| + #12, aliases              | 20/20         | 13/24    | 1/44        | 6/6                   |
+| + #12, aliases and examples | 20/20         | 13/24    | 1/44        | 6/6                   |
 
-On the original set, with aliases: 19/20 exact, 16/24 reworded, 1 wrong
-call, and 6/6 out of scope with no call. #11's vocabulary was chosen from the
+On the original set, with aliases: 20/20 exact, 16/24 reworded, 1 wrong
+call, and 6/6 out of scope with no call. The #12 rows' gain comes from the
+search phrasings built into `searchCorpus`, which every configuration uses.
+The unit examples add nothing over aliases on either set. Those phrasings
+were written after the hold-out set had been seen, so read #12's hold-out
+gain as optimistic. #11's vocabulary was chosen from the
 original set's failures, so its jump there (6 to 16) overstates the gain. The
 first two columns count requests with the right tool and arguments. A wrong
 call is a call with the wrong tool or wrong arguments.
@@ -120,12 +128,60 @@ What's still missed:
   from Y", "a third of X", and function examples in prose ("[2,2] should
   become 4"). The partial-parse guard turns these into no call instead of a
   wrong one.
-- **Search requests phrased as questions** that share no words with the
-  search tool. #12 targets these.
+- **Search questions that match no example**, such as "is there anything
+  about seeds in my notes". A short match can also pick the wrong words:
+  "what do the fishermen do in the morning?" matches "what do" and searches
+  "in the morning".
 - **Units with no digit** ("put a foot into centimetres").
 
 Planned improvements are tracked in
 [#14](https://github.com/EthanThatOneKid/syzygy/issues/14).
+
+### Routing by example requests
+
+A tool can list requests it answers, with a blank for each argument (#12):
+
+```ts
+const convertUnits = tool({
+  // ...
+  providerOptions: {
+    syzygy: {
+      examples: [
+        "how many {to} in {amount} {from}",
+        "convert {amount} {from} to {to}",
+      ],
+      aliases: { km: "kilometers", mi: "miles" },
+    },
+  },
+});
+// "how many miles in 10 km" -> convertUnits({ amount: 10, from: "kilometers", to: "miles" })
+```
+
+- **One store for all examples.** Every tool's examples are indexed together
+  in a syzygy store. The words are normalized as above, and each blank is a
+  placeholder token, so no match runs across a blank.
+- **Longest match wins.** The example sharing the longest run of words with
+  the request (at least 2) wins. The call cites it in
+  `providerMetadata.syzygy.example`, with its id (`example:<tool>#<index>`),
+  its text, and the matched span of the request.
+- **Arguments come from under the blanks.** The example's words are lined up
+  with the request in order. Each blank covers the request text between the
+  matched words around it, and its argument is found only there, typed and
+  validated as usual. If a required argument doesn't fill, the next example
+  is tried, then the schema stage.
+- **A blank at the start or end** of an example covers the rest of the
+  request: "is it raining in {city}" reads "Lisbon today" from "is it raining
+  in Lisbon today?".
+- **Separate from `inputExamples`:** `examples` describe requests;
+  `inputExamples` describe inputs. Syzygy's own `searchCorpus` comes with a
+  few search phrasings ("tell me about {prompt}", "look up {prompt}", ...);
+  its blank still takes only text the corpus covers.
+
+**Routing is a chain of stages:** `DEFAULT_ROUTE_STAGES` is `parserStage`,
+`exampleStage`, `schemaStage`, and the first call wins. To change routing,
+pass your own list with `createSyzygy({ engine, routeStages: [...] })`. A
+stage gets the request, the tools and the route options, and returns a call
+or null.
 
 ### Reading arguments in words
 

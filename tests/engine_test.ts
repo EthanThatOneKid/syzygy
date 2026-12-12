@@ -1,5 +1,5 @@
 import { test } from "bun:test";
-import { createHandler, Engine } from "../mod.ts";
+import { createHandler, Engine, Store } from "../mod.ts";
 import { assert, assertEquals } from "./assert.ts";
 
 const DOCS = [
@@ -166,4 +166,19 @@ test("a quote across a line break is emitted with the whitespace collapsed", () 
     result.spans.some((s) => s.quote.includes("\n")),
     "test needs a quote that spans a line break",
   );
+});
+
+test("store.locate maps an occurrence to its document and token", () => {
+  const store = new Store("s", [
+    { id: "a", text: "one two three" },
+    { id: "b", text: "four two three" },
+  ]);
+  const found = store
+    .occurrences(["two", "three"])
+    .map((p) => store.locate(p))
+    .sort((x, y) => x!.document.localeCompare(y!.document));
+  assertEquals(found, [
+    { document: "a", token: 1 },
+    { document: "b", token: 1 },
+  ]);
 });
