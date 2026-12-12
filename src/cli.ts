@@ -1,3 +1,4 @@
+import { readFile, readdir } from "node:fs/promises";
 import {
   type CodeTest,
   Engine,
@@ -13,11 +14,11 @@ import { createHandler } from "./server.ts";
 const HELP = `syzygy — a zero-weights language engine
 
 Usage:
-  deno task start --prompt "The tide comes in" [--corpus DIR]
-  deno task start --math "2/3 + 5/7"
-  deno task start --synth "[1,2,3] -> 14; [4,5] -> 41"
-  deno task code --code "palindrome" --test "isPalindrome('racecar') => true"
-  deno task serve [--port 8787] [--corpus DIR]
+  bun run start --prompt "The tide comes in" [--corpus DIR]
+  bun run start --math "2/3 + 5/7"
+  bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
+  bun run code --code "palindrome" --test "isPalindrome('racecar') => true"
+  bun run serve [--port 8787] [--corpus DIR]
 
 Generate options:
   --corpus DIR       Directory of .md/.txt/.ts/.js/.py documents
@@ -128,19 +129,18 @@ const CORPUS_EXTENSIONS = [".md", ".txt", ".ts", ".js", ".py"];
 async function loadCorpus(dir: string): Promise<SourceDocument[]> {
   const documents: SourceDocument[] = [];
   async function walk(current: string, prefix: string): Promise<void> {
-    const entries: Deno.DirEntry[] = [];
-    for await (const entry of Deno.readDir(current)) entries.push(entry);
+    const entries = await readdir(current, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const path = `${current}/${entry.name}`;
       const id = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if (entry.isDirectory) {
+      if (entry.isDirectory()) {
         await walk(path, id);
       } else if (
-        entry.isFile &&
+        entry.isFile() &&
         CORPUS_EXTENSIONS.some((ext) => entry.name.endsWith(ext))
       ) {
-        documents.push({ id, text: await Deno.readTextFile(path) });
+        documents.push({ id, text: await readFile(path, "utf8") });
       }
     }
   }
@@ -168,7 +168,7 @@ function parseCodeTest(spec: string): CodeTest {
 }
 
 async function main(): Promise<number> {
-  const args = parseArgs(Deno.args);
+  const args = parseArgs(process.argv.slice(2));
   if (args.help) {
     console.log(HELP);
     return 0;
@@ -219,7 +219,7 @@ async function main(): Promise<number> {
     } else {
       console.log(verified.candidate.code);
       console.log(
-        `\n✓ ${verified.testsPassed} tests passed in the sandbox` +
+        `\n✓ ${verified.testsPassed} tests passed in the isolated subprocess` +
           ` (${verified.rejected} candidate${
             verified.rejected === 1 ? "" : "s"
           } rejected first)` +
@@ -234,7 +234,8 @@ async function main(): Promise<number> {
     console.log(
       `syzygy serving ${engine.tokenCount} tokens on http://localhost:${args.port}`,
     );
-    await Deno.serve({ port: args.port }, createHandler(engine)).finished;
+    Bun.serve({ port: args.port, fetch: createHandler(engine) });
+    await new Promise(() => {});
     return 0;
   }
 
@@ -244,10 +245,12 @@ async function main(): Promise<number> {
   }
 
   const contextDocuments = args.context
-    ? [{
-      id: args.context.split("/").pop() ?? "context",
-      text: await Deno.readTextFile(args.context),
-    }]
+    ? [
+        {
+          id: args.context.split("/").pop() ?? "context",
+          text: await readFile(args.context, "utf8"),
+        },
+      ]
     : undefined;
   const result = engine.generate(args.prompt, {
     contextDocuments,
@@ -279,9 +282,9 @@ async function main(): Promise<number> {
 
 if (import.meta.main) {
   try {
-    Deno.exit(await main());
+    process.exit(await main());
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error));
-    Deno.exit(1);
+    process.exit(1);
   }
 }

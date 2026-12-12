@@ -51,9 +51,7 @@ export interface EmittedSpan {
 }
 
 export type StopReason =
-  | "max-tokens"
-  | "insufficient-coverage"
-  | "sentence-complete";
+  "max-tokens" | "insufficient-coverage" | "sentence-complete";
 
 export interface GenerateOptions {
   /** Maximum tokens to emit. Default 80. */
@@ -149,9 +147,7 @@ export class Engine {
         break;
       }
 
-      const maxOccurrences = Math.max(
-        ...candidates.map((c) => c.occurrences),
-      );
+      const maxOccurrences = Math.max(...candidates.map((c) => c.occurrences));
       const scored = candidates.map((candidate) => {
         const heads = scoreHeads(
           candidate,
@@ -161,7 +157,8 @@ export class Engine {
           maxMatch,
           maxOccurrences,
         );
-        const score = weights.continuity * heads.continuity +
+        const score =
+          weights.continuity * heads.continuity +
           weights.frequency * heads.frequency +
           weights.relevance * heads.relevance +
           weights.copy * heads.copy -
@@ -170,9 +167,8 @@ export class Engine {
       });
       scored.sort((a, b) => b.score - a.score);
 
-      const chosen = temperature > 0
-        ? sample(scored, temperature, random)
-        : scored[0];
+      const chosen =
+        temperature > 0 ? sample(scored, temperature, random) : scored[0];
       const { candidate, heads, score } = chosen;
 
       spans.push({
@@ -224,11 +220,8 @@ export class Engine {
     for (const store of stores) {
       const longest = store.longestSuffixMatch(context, maxMatch);
       for (let length = longest; length >= minMatch; length--) {
-        for (
-          const candidate of store.candidates(context, length, spanTokens)
-        ) {
-          const key = candidate.source.store + "" +
-            candidate.values.join("");
+        for (const candidate of store.candidates(context, length, spanTokens)) {
+          const key = candidate.source.store + "" + candidate.values.join("");
           if (seen.has(key)) continue;
           seen.add(key);
           all.push(candidate);
@@ -251,16 +244,17 @@ function scoreHeads(
   maxOccurrences: number,
 ): HeadScores {
   const continuity = Math.min(candidate.matchLength / maxMatch, 1);
-  const frequency = Math.log1p(candidate.occurrences) /
-    Math.log1p(Math.max(maxOccurrences, 1));
+  const frequency =
+    Math.log1p(candidate.occurrences) / Math.log1p(Math.max(maxOccurrences, 1));
 
   let overlap = 0;
   for (const value of new Set(candidate.values)) {
     if (promptKeywords.has(value)) overlap++;
   }
-  const relevance = promptKeywords.size === 0
-    ? 0
-    : overlap / Math.sqrt(candidate.values.length);
+  const relevance =
+    promptKeywords.size === 0
+      ? 0
+      : overlap / Math.sqrt(candidate.values.length);
 
   const copy = candidate.source.store === "context" ? 1 : 0;
 
@@ -276,9 +270,8 @@ function scoreHeads(
     let total = 0;
     for (let i = 0; i + 3 <= candidate.values.length; i++) {
       total++;
-      if (
-        emittedTrigrams.has(candidate.values.slice(i, i + 3).join(""))
-      ) repeated++;
+      if (emittedTrigrams.has(candidate.values.slice(i, i + 3).join("")))
+        repeated++;
     }
     antiLoop = total === 0 ? 0 : repeated / total;
   }
@@ -294,7 +287,7 @@ function sample<T extends { score: number }>(
   const top = scored.slice(0, 24);
   const max = top[0].score;
   const weights = top.map((entry) =>
-    Math.exp((entry.score - max) / temperature)
+    Math.exp((entry.score - max) / temperature),
   );
   const total = weights.reduce((sum, w) => sum + w, 0);
   let roll = random() * total;

@@ -135,9 +135,10 @@ export function parseSynthSpec(spec: string): SynthExample[] {
   return spec.split(";").map((part) => {
     const match = /^\s*\[([^\]]*)\]\s*->\s*(-?\d+(?:\.\d+)?)\s*$/.exec(part);
     if (!match) throw new Error(`cannot parse synth example: "${part}"`);
-    const input = match[1].trim() === ""
-      ? []
-      : match[1].split(",").map((n) => Number(n.trim()));
+    const input =
+      match[1].trim() === ""
+        ? []
+        : match[1].split(",").map((n) => Number(n.trim()));
     if (input.some((n) => Number.isNaN(n))) {
       throw new Error(`cannot parse synth example: "${part}"`);
     }

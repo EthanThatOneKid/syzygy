@@ -42,7 +42,7 @@ export type { MathResult } from "./src/math.ts";
 export { parseSynthSpec, synthesize } from "./src/synth.ts";
 export type { SynthExample, SynthResult } from "./src/synth.ts";
 export {
-  denoSandboxRunner,
+  bunSubprocessRunner,
   extractCodeCandidates,
   verifyCode,
 } from "./src/code.ts";

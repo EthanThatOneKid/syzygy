@@ -68,7 +68,8 @@ export function detokenize(texts: string[]): string {
     if (out === "") {
       out = text;
     } else if (
-      NO_SPACE_BEFORE.has(text.toLowerCase()) || NO_SPACE_AFTER.has(previous)
+      NO_SPACE_BEFORE.has(text.toLowerCase()) ||
+      NO_SPACE_AFTER.has(previous)
     ) {
       out += text;
     } else {

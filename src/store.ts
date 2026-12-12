@@ -168,9 +168,7 @@ export class Store {
       ) {
         const token = doc.tokens[lastToken];
         lastToken++;
-        if (
-          SENTENCE_END.has(token.value) && lastToken - firstToken >= 3
-        ) break;
+        if (SENTENCE_END.has(token.value) && lastToken - firstToken >= 3) break;
       }
       const span = doc.tokens.slice(firstToken, lastToken);
       if (span.length === 0) continue;
@@ -203,9 +201,8 @@ export class Store {
   #range(patternIds: number[]): [number, number] {
     const compare = (position: number): number => {
       for (let i = 0; i < patternIds.length; i++) {
-        const id = position + i < this.#ids.length
-          ? this.#ids[position + i]
-          : SEPARATOR;
+        const id =
+          position + i < this.#ids.length ? this.#ids[position + i] : SEPARATOR;
         if (id !== patternIds[i]) return id < patternIds[i] ? -1 : 1;
       }
       return 0;

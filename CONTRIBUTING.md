@@ -1,13 +1,12 @@
 # Contributing
 
-Syzygy is small on purpose: zero dependencies, Deno + TypeScript, and a test
+Syzygy is small on purpose: zero dependencies, Bun + TypeScript, and a test
 suite that runs in about a second.
 
 ```sh
-deno task test
-deno task check
-deno task lint
-deno task fmt
+bun test
+bun check
+bun fmt
 ```
 
 Ground rules:
@@ -18,9 +17,10 @@ Ground rules:
 - **Refusal beats invention.** When the corpus cannot support an answer, the
   correct behavior is to stop and say so.
 - **No dependencies** without a discussion first. The standard library we need
-  is mostly already in Deno.
+  is mostly already in Bun and Node's built-ins.
 - **Corpus text is data.** Nothing from a corpus executes outside the code
-  lane's permissionless sandbox.
+  lane's isolated subprocess — and that subprocess is not a security sandbox,
+  so do not weaken the environment stripping or timeout.
 - New lanes need a verifier. If a lane cannot check its own output, it does not
   ship.
 

@@ -1,21 +1,24 @@
+import { test } from "bun:test";
 import { createHandler, Engine } from "../mod.ts";
 import { assert, assertEquals } from "./assert.ts";
 
 const DOCS = [
   {
     id: "tides.md",
-    text: "The tide comes in over the wet sand and fills the footprints. " +
+    text:
+      "The tide comes in over the wet sand and fills the footprints. " +
       "The tide comes in over the dark rocks and lifts the boats. " +
       "When the tide goes out, the channels narrow to ribbons of mud.",
   },
   {
     id: "garden.md",
-    text: "In the spring the gardener turns the soil and sows the beans. " +
+    text:
+      "In the spring the gardener turns the soil and sows the beans. " +
       "In the summer the gardener waters the beans before the heat.",
   },
 ];
 
-Deno.test("engine continues a prompt from the corpus with provenance", () => {
+test("engine continues a prompt from the corpus with provenance", () => {
   const engine = Engine.fromDocuments(DOCS);
   const result = engine.generate("The tide comes in over", {
     maxTokens: 24,
@@ -35,7 +38,7 @@ Deno.test("engine continues a prompt from the corpus with provenance", () => {
   }
 });
 
-Deno.test("engine refuses when the corpus does not cover the prompt", () => {
+test("engine refuses when the corpus does not cover the prompt", () => {
   const engine = Engine.fromDocuments(DOCS);
   const result = engine.generate("Quantum chromodynamics lattice gauge");
   assert(result.refused);
@@ -43,15 +46,18 @@ Deno.test("engine refuses when the corpus does not cover the prompt", () => {
   assertEquals(result.stopReason, "insufficient-coverage");
 });
 
-Deno.test("context documents are copied from and cited", () => {
+test("context documents are copied from and cited", () => {
   const engine = Engine.fromDocuments(DOCS);
   const result = engine.generate("The lighthouse keeper writes", {
     maxTokens: 20,
-    contextDocuments: [{
-      id: "notes.md",
-      text: "The lighthouse keeper writes the depth of the water " +
-        "in a leather book every morning.",
-    }],
+    contextDocuments: [
+      {
+        id: "notes.md",
+        text:
+          "The lighthouse keeper writes the depth of the water " +
+          "in a leather book every morning.",
+      },
+    ],
   });
   assert(!result.refused);
   assert(
@@ -59,13 +65,13 @@ Deno.test("context documents are copied from and cited", () => {
     "expected at least one span copied from the context store",
   );
   assert(
-    result.spans.every((span) =>
-      span.source.store !== "context" || span.heads.copy === 1
+    result.spans.every(
+      (span) => span.source.store !== "context" || span.heads.copy === 1,
     ),
   );
 });
 
-Deno.test("sampled generation is reproducible for a seed", () => {
+test("sampled generation is reproducible for a seed", () => {
   const engine = Engine.fromDocuments(DOCS);
   const options = { maxTokens: 30, temperature: 0.8, seed: 7 };
   const first = engine.generate("The tide comes in over", options);
@@ -77,7 +83,7 @@ Deno.test("sampled generation is reproducible for a seed", () => {
   );
 });
 
-Deno.test("engine respects maxTokens", () => {
+test("engine respects maxTokens", () => {
   const engine = Engine.fromDocuments(DOCS);
   const result = engine.generate("The tide comes in over", {
     maxTokens: 5,
@@ -89,7 +95,7 @@ Deno.test("engine respects maxTokens", () => {
   assert(tokens <= 6, `emitted roughly ${tokens} tokens for maxTokens=5`);
 });
 
-Deno.test("HTTP handler serves health and generate", async () => {
+test("HTTP handler serves health and generate", async () => {
   const handler = createHandler(Engine.fromDocuments(DOCS));
 
   const health = await handler(new Request("http://localhost/health"));

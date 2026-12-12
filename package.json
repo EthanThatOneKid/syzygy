@@ -1,0 +1,16 @@
+{
+  "description": "A zero-weights language engine: infinity-gram span decoding over suffix arrays, with provenance on every span",
+  "exports": "./mod.ts",
+  "license": "MIT",
+  "name": "syzygy",
+  "scripts": {
+    "check": "bun check",
+    "code": "bun run src/cli.ts",
+    "fmt": "bun fmt",
+    "serve": "bun run src/cli.ts --serve",
+    "start": "bun run src/cli.ts",
+    "test": "bun test"
+  },
+  "type": "module",
+  "version": "0.2.0"
+}

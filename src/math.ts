@@ -37,8 +37,7 @@ export class Fraction {
 
   add(other: Fraction): Fraction {
     return new Fraction(
-      this.numerator * other.denominator +
-        other.numerator * this.denominator,
+      this.numerator * other.denominator + other.numerator * this.denominator,
       this.denominator * other.denominator,
     );
   }
@@ -73,16 +72,10 @@ export class Fraction {
     const e = exponent.numerator;
     if (e > 1000n || e < -1000n) throw new Error("exponent too large");
     if (e >= 0n) {
-      return new Fraction(
-        this.numerator ** e,
-        this.denominator ** e,
-      );
+      return new Fraction(this.numerator ** e, this.denominator ** e);
     }
     if (this.numerator === 0n) throw new Error("division by zero");
-    return new Fraction(
-      this.denominator ** -e,
-      this.numerator ** -e,
-    );
+    return new Fraction(this.denominator ** -e, this.numerator ** -e);
   }
 
   toString(): string {

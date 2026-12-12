@@ -1,7 +1,8 @@
+import { test } from "bun:test";
 import { buildSuffixArray, Store } from "../mod.ts";
 import { assert, assertEquals } from "./assert.ts";
 
-Deno.test("suffix array sorts every suffix", () => {
+test("suffix array sorts every suffix", () => {
   // "banana" as token ids, with 0 as the separator.
   const ids = [2, 1, 3, 1, 3, 1, 0];
   const sa = [...buildSuffixArray(ids)];
@@ -11,12 +12,12 @@ Deno.test("suffix array sorts every suffix", () => {
   assertEquals(sa.length, ids.length);
 });
 
-Deno.test("suffix array handles empty and single-token input", () => {
+test("suffix array handles empty and single-token input", () => {
   assertEquals([...buildSuffixArray([])], []);
   assertEquals([...buildSuffixArray([7])], [0]);
 });
 
-Deno.test("suffix array matches a naive sort on random input", () => {
+test("suffix array matches a naive sort on random input", () => {
   let state = 42;
   const random = () => {
     state = (state * 1103515245 + 12345) % 2147483648;
@@ -24,10 +25,7 @@ Deno.test("suffix array matches a naive sort on random input", () => {
   };
   for (let trial = 0; trial < 25; trial++) {
     const n = 1 + Math.floor(random() * 60);
-    const ids = Array.from(
-      { length: n },
-      () => Math.floor(random() * 5),
-    );
+    const ids = Array.from({ length: n }, () => Math.floor(random() * 5));
     const sa = [...buildSuffixArray(ids)];
     const naive = Array.from({ length: n }, (_, i) => i).sort((a, b) => {
       let i = a;
@@ -37,13 +35,13 @@ Deno.test("suffix array matches a naive sort on random input", () => {
         i++;
         j++;
       }
-      return (n - i) - (n - j);
+      return n - i - (n - j);
     });
     assertEquals(sa, naive, `trial ${trial}: ids=${ids.join(",")}`);
   }
 });
 
-Deno.test("store finds occurrences and longest suffix matches", () => {
+test("store finds occurrences and longest suffix matches", () => {
   const store = new Store("corpus", [
     { id: "a.md", text: "the tide comes in over the wet sand" },
     { id: "b.md", text: "the tide goes out over the dark rocks" },
@@ -59,14 +57,10 @@ Deno.test("store finds occurrences and longest suffix matches", () => {
   assertEquals(store.longestSuffixMatch(["unrelated", "words"], 24), 0);
 });
 
-Deno.test("store candidates carry exact provenance", () => {
+test("store candidates carry exact provenance", () => {
   const text = "the tide comes in over the wet sand and fills the footprints";
   const store = new Store("corpus", [{ id: "a.md", text }]);
-  const candidates = store.candidates(
-    ["the", "tide", "comes", "in"],
-    4,
-    5,
-  );
+  const candidates = store.candidates(["the", "tide", "comes", "in"], 4, 5);
   assertEquals(candidates.length, 1);
   const candidate = candidates[0];
   assertEquals(candidate.values, ["over", "the", "wet", "sand", "and"]);

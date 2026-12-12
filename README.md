@@ -10,20 +10,20 @@ A syzygy is the alignment of three bodies. Here the three are **context, corpus,
 and execution**: what you asked, what the text actually says, and what can be
 verified by running it.
 
-> Status: experimental, v0.1. The core engine, CLI, HTTP API, and the math,
+> Status: experimental, v0.2 (Bun; v0.1 was Deno). The core engine, CLI, HTTP API, and the math,
 > synthesis, and code lanes work and are tested. Corpus scale is currently "fits
 > comfortably in memory"; see the roadmap.
 
 ## Quickstart
 
-Requires [Deno](https://deno.com) 2.x. There are no other dependencies.
+Requires [Bun](https://bun.sh) 1.x. There are no dependencies to install.
 
 ```sh
 git clone https://github.com/EthanThatOneKid/syzygy
 cd syzygy
 
 # Continue a prompt from the example corpus, with sources
-deno task start --prompt "The tide comes in over" --max-tokens 40
+bun run start --prompt "The tide comes in over" --max-tokens 40
 ```
 
 ```text
@@ -40,8 +40,8 @@ Sources:
 Bring your own corpus and context:
 
 ```sh
-deno task start --corpus ~/notes --prompt "The lighthouse keeper writes"
-deno task start --prompt "The lighthouse keeper writes" \
+bun run start --corpus ~/notes --prompt "The lighthouse keeper writes"
+bun run start --prompt "The lighthouse keeper writes" \
   --context examples/notes.md
 ```
 
@@ -52,16 +52,16 @@ The other lanes:
 
 ```sh
 # Exact rational arithmetic — never a rounded float
-deno task start --math "2/3 + 5/7"
+bun run start --math "2/3 + 5/7"
 # 2/3 + 5/7 = 29/21 (1.380952380952381)
 
 # Program synthesis from examples, verified against every one
-deno task start --synth "[1,2,3] -> 14; [4,5] -> 41"
+bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
 # sum(e * e)
 
 # Code chosen by execution: candidates are retrieved from the corpus and
-# run in a permissionless sandbox until one passes every test
-deno task code --code "palindrome" \
+# run in an isolated subprocess until one passes every test
+bun run code --code "palindrome" \
   --test "isPalindrome('racecar') => true" \
   --test "isPalindrome('abca') => false"
 ```
@@ -69,7 +69,7 @@ deno task code --code "palindrome" \
 Or serve it:
 
 ```sh
-deno task serve --corpus examples/corpus --port 8787
+bun run serve --corpus examples/corpus --port 8787
 curl -s localhost:8787/generate \
   -d '{"prompt": "The tide comes in over", "maxTokens": 40}'
 ```
@@ -119,17 +119,19 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 
 ### Lanes
 
-| Lane      | What it does                                                                  |
-| --------- | ----------------------------------------------------------------------------- |
-| Library   | Span decoding over your corpus, as above.                                     |
-| Context   | Your prompt-side documents become a copy-boosted store.                       |
-| Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.            |
-| Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.    |
-| Code      | Retrieves candidate implementations, runs them in a sandbox, first pass wins. |
+| Lane      | What it does                                                                               |
+| --------- | ------------------------------------------------------------------------------------------ |
+| Library   | Span decoding over your corpus, as above.                                                  |
+| Context   | Your prompt-side documents become a copy-boosted store.                                    |
+| Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.                         |
+| Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.                 |
+| Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins. |
 
-The code lane's sandbox is a child Deno process with **no permissions granted**
-— no file, network, environment, or subprocess access — and a 10-second timeout.
-Candidate code and test expressions are both treated as untrusted.
+The code lane runs candidates in an isolated Bun subprocess: temp working
+directory, environment stripped of inherited secrets, 10-second timeout. Bun
+has no runtime permission model, so that is process isolation, not a security
+sandbox — only verify corpora you trust, or inject a `CodeRunner` backed by an
+OS sandbox. See DESIGN.md.
 
 ## Library use
 
@@ -193,10 +195,9 @@ Tokens_](https://arxiv.org/abs/2401.17377).
 ## Development
 
 ```sh
-deno task test    # 19 tests, no dependencies
-deno task check   # type-check
-deno task lint
-deno task fmt
+bun test          # no dependencies
+bun check         # type-check
+bun fmt           # format
 ```
 
 ## License

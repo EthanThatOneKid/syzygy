@@ -70,12 +70,17 @@ original text written for this project.
   result object, and sampling is seeded and reproducible. There are no hidden
   logits to reverse-engineer later.
 - **Open corpus, open code.** MIT-licensed engine, bring-your-own corpus, zero
-  dependencies, Deno/TypeScript. The datastore is yours to inspect, diff, and
+  dependencies, Bun/TypeScript (v0.1 was Deno; migrated in v0.2). The datastore is yours to inspect, diff, and
   delete from — which is the actual advantage of having no weights: the model's
   knowledge is a folder of text.
-- **Sandbox by permission model.** The code lane runs candidates in a child Deno
-  process with no permissions granted, rather than a bespoke sandbox. The test
-  suite includes a candidate that tries to read `/etc/hostname` and must fail.
+- **Execution isolation, honestly labeled.** The Deno original ran
+  candidates in a child process with no permissions granted. Bun has no
+  runtime permission model, so the v0.2 runner is process isolation only:
+  temp working directory, stripped environment, timeout. The test suite
+  verifies the environment stripping; it does not claim filesystem or
+  network confinement. An OS-sandbox runner (sandbox-exec on macOS,
+  bubblewrap on Linux) is the roadmap item that restores the stronger
+  guarantee, behind the same `CodeRunner` interface.
 
 ## Mechanics
 
@@ -128,19 +133,20 @@ a diversity term is the obvious next step for prose.
   against every example. Single-expression functions over integer lists, same
   stated limit as the original.
 - **Code** — fenced blocks and bare function declarations extracted from corpus
-  documents, ranked by keyword overlap (camelCase-aware), then executed against
-  caller-supplied tests in the sandbox. First full pass wins; the number
+  documents, ranked by keyword overlap (camelCase-aware), then executed against caller-supplied tests in an isolated subprocess. First full pass wins; the number
   rejected first is reported.
 
 ## Security notes
 
 - Corpus text is data, never instructions: it is tokenized and copied, not
-  interpreted. The one place corpus content executes is the code lane, inside
-  the permissionless sandbox, against tests the caller wrote.
-- Test expressions in the code lane are caller-supplied code and run in the same
-  sandbox. Do not expose the code lane to untrusted callers without an outer
-  isolation boundary; a permissionless Deno process is a strong sandbox, not a
-  VM.
+  interpreted. The one place corpus content executes is the code lane's
+  subprocess, against tests the caller wrote.
+- Test expressions in the code lane are caller-supplied code and run in the
+  same subprocess. Bun provides no permission flags, so candidate code has
+  the invoking user's filesystem and network access. Do not run the code
+  lane over untrusted corpora, and do not expose it to untrusted callers,
+  without an outer isolation boundary (OS sandbox, container, VM) supplied
+  via a custom `CodeRunner`.
 - The HTTP API has no authentication. It is a local tool; put it behind
   something before exposing it.
 

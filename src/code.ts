@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { SourceDocument } from "./store.ts";
 import { keywords } from "./tokenizer.ts";
 
@@ -100,7 +103,7 @@ export function extractCodeCandidates(
 export async function verifyCode(
   candidates: CodeCandidate[],
   tests: CodeTest[],
-  runner: CodeRunner = denoSandboxRunner,
+  runner: CodeRunner = bunSubprocessRunner,
 ): Promise<VerifiedCode | null> {
   let rejected = 0;
   for (const candidate of candidates) {
@@ -114,15 +117,19 @@ export async function verifyCode(
 }
 
 /**
- * Run candidate code in a child Deno process with no permissions granted:
- * no file, network, environment, or subprocess access. The harness compares
- * each test call's result against its expected value by JSON equality.
+ * Run candidate code in an isolated Bun subprocess: fresh temp directory as
+ * the working directory, environment stripped to PATH/HOME/TMPDIR (no
+ * inherited secrets), 10-second timeout, output captured. The harness
+ * compares each test call's result against its expected value by JSON
+ * equality.
  *
- * The candidate code and the test expressions are both treated as untrusted
- * input to the sandbox; the only thing that crosses back is pass/fail and
- * the child's output.
+ * Honest limit: Bun has no runtime permission model, so this is process
+ * isolation, not a security sandbox. Candidate code runs with the invoking
+ * user's filesystem and network access. Only verify corpora you trust, or
+ * inject a CodeRunner backed by an OS sandbox (sandbox-exec, bubblewrap, a
+ * container) — the interface is the seam. See DESIGN.md.
  */
-export const denoSandboxRunner: CodeRunner = async (candidate, tests) => {
+export const bunSubprocessRunner: CodeRunner = async (candidate, tests) => {
   const harness = `
 ${candidate.code}
 const __tests = ${JSON.stringify(tests.map((t) => t.expected))};
@@ -146,28 +153,37 @@ for (let i = 0; i < __calls.length; i++) {
   }
 }
 console.log(__passed + "/" + __calls.length + " passed");
-if (__passed !== __calls.length) Deno.exit(1);
+if (__passed !== __calls.length) process.exit(1);
 `;
-  const dir = await Deno.makeTempDir({ prefix: "syzygy-sandbox-" });
-  const file = `${dir}/candidate.ts`;
+  const dir = await mkdtemp(join(tmpdir(), "syzygy-sandbox-"));
+  const file = join(dir, "candidate.ts");
   try {
-    await Deno.writeTextFile(file, harness);
-    const command = new Deno.Command(Deno.execPath(), {
-      args: ["run", "--no-prompt", "--quiet", file],
-      stdout: "piped",
-      stderr: "piped",
-      signal: AbortSignal.timeout(10_000),
+    await writeFile(file, harness);
+    const child = Bun.spawn([process.execPath, "run", file], {
+      cwd: dir,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        TMPDIR: dir,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
     });
-    const output = await command.output();
-    const decoder = new TextDecoder();
-    return {
-      passed: output.success,
-      output: decoder.decode(output.stdout) + decoder.decode(output.stderr),
-    };
+    const timer = setTimeout(() => child.kill(), 10_000);
+    try {
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { passed: exitCode === 0, output: stdout + stderr };
+    } finally {
+      clearTimeout(timer);
+    }
   } catch (error) {
     return { passed: false, output: String(error) };
   } finally {
-    await Deno.remove(dir, { recursive: true }).catch(() => {});
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 };
 

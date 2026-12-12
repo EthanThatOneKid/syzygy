@@ -1,3 +1,4 @@
+import { test } from "bun:test";
 import {
   evaluateMath,
   extractCodeCandidates,
@@ -7,7 +8,7 @@ import {
 } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./assert.ts";
 
-Deno.test("math lane is exact", () => {
+test("math lane is exact", () => {
   assertEquals(evaluateMath("2/3 + 5/7").exact, "29/21");
   assertEquals(evaluateMath("(1 + 2) * 3").exact, "9");
   assertEquals(evaluateMath("2^10").exact, "1024");
@@ -17,7 +18,7 @@ Deno.test("math lane is exact", () => {
   assertEquals(evaluateMath("10 / 4").exact, "5/2");
 });
 
-Deno.test("math lane rejects non-arithmetic", () => {
+test("math lane rejects non-arithmetic", () => {
   assertThrows(() => evaluateMath("sqrt(4)"));
   assertThrows(() => evaluateMath("1 / 0"));
   assertThrows(() => evaluateMath("2 ** 3"));
@@ -25,7 +26,7 @@ Deno.test("math lane rejects non-arithmetic", () => {
   assertThrows(() => evaluateMath("1 +"));
 });
 
-Deno.test("synth lane verifies against every example", () => {
+test("synth lane verifies against every example", () => {
   const result = synthesize(parseSynthSpec("[1,2,3] -> 14; [4,5] -> 41"));
   assert(result);
   assertEquals(result.program, "sum(e * e)");
@@ -40,7 +41,7 @@ Deno.test("synth lane verifies against every example", () => {
   assertEquals(affine.program, "2 * sum(e) + 2");
 });
 
-Deno.test("synth lane refuses when nothing fits", () => {
+test("synth lane refuses when nothing fits", () => {
   assertEquals(
     synthesize([
       { input: [1], output: 100 },
@@ -53,35 +54,37 @@ Deno.test("synth lane refuses when nothing fits", () => {
   assertThrows(() => parseSynthSpec("nonsense"));
 });
 
-const CODE_DOCS = [{
-  id: "code.md",
-  text: [
-    "A first draft of a palindrome check, which is wrong:",
-    "",
-    "```js",
-    "function isPalindrome(s) {",
-    "  return s[0] === s[s.length - 1];",
-    "}",
-    "```",
-    "",
-    "The corrected palindrome check:",
-    "",
-    "```js",
-    "function isPalindrome(s) {",
-    '  return s === [...s].reverse().join("");',
-    "}",
-    "```",
-  ].join("\n"),
-}];
+const CODE_DOCS = [
+  {
+    id: "code.md",
+    text: [
+      "A first draft of a palindrome check, which is wrong:",
+      "",
+      "```js",
+      "function isPalindrome(s) {",
+      "  return s[0] === s[s.length - 1];",
+      "}",
+      "```",
+      "",
+      "The corrected palindrome check:",
+      "",
+      "```js",
+      "function isPalindrome(s) {",
+      '  return s === [...s].reverse().join("");',
+      "}",
+      "```",
+    ].join("\n"),
+  },
+];
 
-Deno.test("code lane extracts ranked candidates", () => {
+test("code lane extracts ranked candidates", () => {
   const candidates = extractCodeCandidates(CODE_DOCS, "palindrome");
   assertEquals(candidates.length, 2);
   assert(candidates.every((c) => c.relevance > 0));
   assert(candidates.every((c) => c.source.document === "code.md"));
 });
 
-Deno.test("code lane chooses by execution and rejects failures", async () => {
+test("code lane chooses by execution and rejects failures", async () => {
   const candidates = extractCodeCandidates(CODE_DOCS, "palindrome");
   const verified = await verifyCode(candidates, [
     { call: "isPalindrome('racecar')", expected: true },
@@ -94,7 +97,7 @@ Deno.test("code lane chooses by execution and rejects failures", async () => {
   assert(verified.candidate.code.includes("reverse"));
 });
 
-Deno.test("code lane refuses when every candidate fails", async () => {
+test("code lane refuses when every candidate fails", async () => {
   const candidates = extractCodeCandidates(CODE_DOCS, "palindrome");
   const verified = await verifyCode(candidates, [
     { call: "isPalindrome('racecar')", expected: false },
@@ -102,19 +105,30 @@ Deno.test("code lane refuses when every candidate fails", async () => {
   assertEquals(verified, null);
 });
 
-Deno.test("sandbox grants candidate code no permissions", async () => {
-  const candidates = extractCodeCandidates([{
-    id: "evil.md",
-    text: "Reading files, a palindrome of permissions:\n\n" +
-      "```js\n" +
-      "function isPalindrome(s) {\n" +
-      "  return Deno.readTextFileSync('/etc/hostname').length > 0;\n" +
-      "}\n" +
-      "```\n",
-  }], "palindrome");
-  assertEquals(candidates.length, 1);
-  const verified = await verifyCode(candidates, [
-    { call: "isPalindrome('racecar')", expected: true },
-  ]);
-  assertEquals(verified, null);
+test("subprocess runner strips the inherited environment", async () => {
+  process.env.SYZYGY_TEST_SECRET = "hunter2";
+  try {
+    const candidates = extractCodeCandidates(
+      [
+        {
+          id: "env.md",
+          text:
+            "Reading the environment, a palindrome of secrets:\n\n" +
+            "```js\n" +
+            "function isPalindrome(s) {\n" +
+            "  return process.env.SYZYGY_TEST_SECRET === undefined;\n" +
+            "}\n" +
+            "```\n",
+        },
+      ],
+      "palindrome",
+    );
+    assertEquals(candidates.length, 1);
+    const verified = await verifyCode(candidates, [
+      { call: "isPalindrome('racecar')", expected: true },
+    ]);
+    assert(verified, "expected the env-stripped candidate to verify");
+  } finally {
+    delete process.env.SYZYGY_TEST_SECRET;
+  }
 });
