@@ -11,6 +11,29 @@ Syzygy for the [Vercel AI SDK](https://ai-sdk.dev), in two parts:
 This package lives in the repo only and is not on npm. It needs `ai@^7` and
 `@ai-sdk/provider@^4`.
 
+## At a glance
+
+| As the model, syzygy...                  | Details                                                                                             |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| calls tools from requests in their words | 20/20 on the hold-out set                                                                           |
+| calls tools from reworded requests       | 13/24; most of the rest get no call                                                                 |
+| avoids wrong calls                       | 1 wrong call in 44 in-scope requests; 0 of 6 out-of-scope requests got a call                       |
+| makes one call per user turn             | no multi-step plans, no parallel calls ([#13](https://github.com/EthanThatOneKid/syzygy/issues/13)) |
+| answers only from what it was given      | tool results, the corpus, or the conversation, with a citation for every copied piece               |
+| costs nothing to run                     | no LLM, no API key, no network; the same request always gets the same call                          |
+
+**Use it** for structured or command-like requests, for tests and offline
+development, or as a free fallback where no call is acceptable but a wrong
+one isn't. **Don't use it** for open-ended chat: reworded requests, questions
+the corpus doesn't phrase, and anything needing new wording are better
+served by an LLM, which can call syzygy's tools instead (see [Syzygy as tools
+for an LLM](#syzygy-as-tools-for-an-llm)).
+
+You can help the router a lot: use the words your users type in tool names,
+descriptions and enums, declare abbreviations as `aliases`, and list
+`examples` of real requests. Routing, argument reading and answers are all
+chains you can extend; see below.
+
 ## Syzygy as the model
 
 ```ts
@@ -82,8 +105,8 @@ source breaks a line. Full spans with head scores are in
 
 | syzygy stop reason                      | finish reason            |
 | --------------------------------------- | ------------------------ |
-| `sentence-complete`                     | `stop`                   |
-| `max-tokens`                            | `length`                 |
+| `max-tokens`, `sentence-complete`       | `length`                 |
+| an answer from tool results             | `stop`                   |
 | `insufficient-coverage`, `no-tool-fits` | `other` (raw value kept) |
 | a tool call                             | `tool-calls`             |
 
@@ -96,13 +119,15 @@ provider-defined tools and file parts return `unsupported` warnings.
 `bun run eval` runs two sets of 50 requests from
 [`experiments/tool-router`](../../experiments/tool-router) through
 `generateText`. Syzygy's own tools come from `syzygyTools`, and `convertUnits`
-is an ordinary developer tool with an enum of unit names. It is scored twice:
-with the schema alone, and with a standard list of unit abbreviations
-declared as aliases.
+is an ordinary developer tool with an enum of unit names. It is scored three
+ways: with the schema alone, with a standard list of unit abbreviations
+declared as aliases, and with aliases plus example requests.
 
 - **original:** the set from #3. #6 was tuned while looking at it, so it
   flatters the router.
-- **holdout** (#7): never tuned against. Treat this one as the real score.
+- **holdout** (#7): the closer to a real score. It was not tuned against,
+  with two exceptions: one bug in #11's scope was found through it, and the
+  search phrasings in #12 were written after its misses had been seen.
 
 | holdout                     | Exact wording | Reworded | Wrong calls | Out of scope, no call |
 | --------------------------- | ------------- | -------- | ----------- | --------------------- |
@@ -344,6 +369,9 @@ bun install
 bun test                 # no API key needed
 bun check
 bun run example:model    # syzygy as the model; no API key
-bun run eval             # the 50-request tool-calling test
+bun run eval             # tool calling: two sets of 50 requests, three setups
 AI_GATEWAY_API_KEY=... bun run example   # a real LLM calls syzygy's tools
 ```
+
+`example.ts` hasn't been run against a real LLM yet (it needs a key and a paid
+call), and its default model id is unverified; pass any AI SDK model.
