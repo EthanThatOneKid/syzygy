@@ -154,23 +154,31 @@ backoff window, `weights` for the heads, and `contextDocuments`.
 
 ## Vercel AI SDK
 
-[`integrations/ai-sdk`](integrations/ai-sdk) exposes the lanes as AI SDK tools.
-An LLM decides when to search the corpus, do exact math, find a function from
-examples, or verify code, and each answer comes back cited or verified.
-Refusals are tool results, so the model can say a source doesn't cover
-something instead of guessing.
+[`integrations/ai-sdk`](integrations/ai-sdk) connects syzygy to the AI SDK in two
+ways:
+
+- **As tools for an LLM:** `syzygyTools(engine)` lets a model search the
+  corpus, do exact math, find a function from examples, or verify code. Each
+  result comes back cited or verified.
+- **As the model:** `createSyzygy({ engine })` makes syzygy itself the model,
+  with no LLM and no API key. It calls the tools you pass in, its own
+  included, fills their arguments from the request, and answers from their
+  results with citations.
 
 ```ts
-const { text } = await generateText({
-  model: "anthropic/claude-sonnet-5.5",
-  tools: syzygyTools(Engine.fromDocuments(docs)),
-  stopWhen: isStepCount(5),
-  prompt: "What does the lighthouse keeper write? Cite the source.",
-});
+const result = await generateText({
+  model: createSyzygy({ engine })(),
+  tools: { ...syzygyTools(engine), weather },
+  stopWhen: isStepCount(3),
+  prompt: "what is 2/3 + 5/7?",
+}); // → exactMath({ expression: "2/3 + 5/7" }), answer "exact: 29/21", cited
 ```
 
-The integration has its own dependencies (`ai@^7`); the core stays
-dependency-free.
+Tool calling without weights works when the request uses the tool's words: 15
+of 20 such test requests got the right tool and arguments, and none of the 6
+out-of-scope requests got a call. Reworded requests mostly get no call (see
+the integration's README). The integration has its own dependencies; the core
+stays dependency-free.
 
 ## Performance
 

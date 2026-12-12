@@ -26,3 +26,12 @@ export type {
   VerifiedCodeOutput,
   VerifiedCodeTool,
 } from "./tools.ts";
+export { createSyzygy, SyzygyLanguageModel } from "./provider.ts";
+export type { SyzygyProvider, SyzygyProviderSettings } from "./provider.ts";
+export { BUILT_IN_PARSERS, routeToolCall } from "./router.ts";
+export type {
+  ArgumentSpan,
+  ParsedCall,
+  RoutedCall,
+  ToolParser,
+} from "./router.ts";

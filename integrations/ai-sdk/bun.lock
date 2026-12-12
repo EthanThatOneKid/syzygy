@@ -5,9 +5,11 @@
     "": {
       "name": "syzygy-ai-sdk",
       "devDependencies": {
+        "@ai-sdk/provider": "^4.0.40",
         "ai": "^7.1.5",
       },
       "peerDependencies": {
+        "@ai-sdk/provider": "^4",
         "ai": "^7",
       },
     },
