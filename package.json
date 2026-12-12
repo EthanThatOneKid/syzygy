@@ -4,6 +4,7 @@
   "license": "MIT",
   "name": "syzygy",
   "scripts": {
+    "bench": "bun run bench/bench.ts",
     "check": "bun check",
     "code": "bun run src/cli.ts",
     "fmt": "bun fmt",
@@ -12,5 +13,5 @@
     "test": "bun test"
   },
   "type": "module",
-  "version": "0.2.0"
+  "version": "0.2.1"
 }

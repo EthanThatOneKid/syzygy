@@ -152,6 +152,32 @@ Options include `temperature` (0 is greedy; above 0 samples from a softmax over
 span scores), `seed` for reproducible sampling, `minMatch`/`maxMatch` for the
 backoff window, `weights` for the heads, and `contextDocuments`.
 
+## Performance
+
+Generation runs on one CPU core with no GPU. `bun run bench [DIR]` indexes
+every `.md`/`.txt` file under `DIR`. It then continues 50 prompts taken from the
+corpus itself, for up to 200 tokens each. A token here is a word or a single
+punctuation mark, not an LLM subword. Medians of three runs on an Intel Core
+Ultra 7 256V with Bun 1.4.5:
+
+| Corpus                |     Tokens | Index build | Greedy (temp 0) | Sampled (temp 1) |
+| --------------------- | ---------: | ----------: | --------------: | ---------------: |
+| `examples/corpus`     |        807 |      <0.01s |     ~298k tok/s |      ~395k tok/s |
+| 300 markdown notes    |     42,870 |       0.03s |      ~54k tok/s |       ~92k tok/s |
+| 3,000 markdown notes  |  1,057,389 |          1s |      ~25k tok/s |       ~55k tok/s |
+| 12,890 markdown notes | 14,441,873 |         43s |      ~18k tok/s |       ~29k tok/s |
+
+The markdown corpora are private notes and are not shipped. Point the script
+at any folder of your own to reproduce the numbers. Each step emits a whole
+span, about 9 tokens on average.
+
+Throughput falls as the corpus grows, but slowly: lookups are binary searches
+over the suffix array. Before v0.2.1, every lookup copied all occurrences of a
+pattern, so a common word in a large corpus cost time in proportion to the
+corpus. On the 14M-token corpus that held greedy decoding to about 5.8k
+tokens/s and sampling to about 11.4k. The index is still rebuilt on every run;
+see the roadmap.
+
 ## What this is not
 
 - **Not a neural model.** It does not generalize the way one does. It is bounded
@@ -198,6 +224,7 @@ Tokens_](https://arxiv.org/abs/2401.17377).
 bun test          # no dependencies
 bun check         # type-check
 bun fmt           # format
+bun run bench     # throughput on examples/corpus, or pass a folder
 ```
 
 ## License
