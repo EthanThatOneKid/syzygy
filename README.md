@@ -1,0 +1,204 @@
+# Syzygy
+
+**A zero-weights language engine.** No neural network, no training run, no GPU.
+Syzygy writes by finding real spans in a corpus you give it, steering with
+explicit scoring heads, and citing the exact document and character offsets
+every span came from. When the corpus does not cover a prompt, it refuses
+instead of inventing text.
+
+A syzygy is the alignment of three bodies. Here the three are **context, corpus,
+and execution**: what you asked, what the text actually says, and what can be
+verified by running it.
+
+> Status: experimental, v0.1. The core engine, CLI, HTTP API, and the math,
+> synthesis, and code lanes work and are tested. Corpus scale is currently "fits
+> comfortably in memory"; see the roadmap.
+
+## Quickstart
+
+Requires [Deno](https://deno.com) 2.x. There are no other dependencies.
+
+```sh
+git clone https://github.com/EthanThatOneKid/syzygy
+cd syzygy
+
+# Continue a prompt from the example corpus, with sources
+deno task start --prompt "The tide comes in over" --max-tokens 40
+```
+
+```text
+the dark rocks and lifts the boats in the harbor. When the tide comes in,
+the marsh grass bends and the channels fill with silver water. When the
+tide goes out, the marsh grass stands again
+
+Sources:
+  1. corpus:tides.md chars 105-154 (matched 5 context tokens, score 1.16)
+  2. corpus:tides.md chars 155-208 (matched 16 context tokens, score 2.86)
+  ...
+```
+
+Bring your own corpus and context:
+
+```sh
+deno task start --corpus ~/notes --prompt "The lighthouse keeper writes"
+deno task start --prompt "The lighthouse keeper writes" \
+  --context examples/notes.md
+```
+
+Caller-supplied context is indexed on the fly as its own store, and spans copied
+from it are boosted and cited as `context:<file>`.
+
+The other lanes:
+
+```sh
+# Exact rational arithmetic — never a rounded float
+deno task start --math "2/3 + 5/7"
+# 2/3 + 5/7 = 29/21 (1.380952380952381)
+
+# Program synthesis from examples, verified against every one
+deno task start --synth "[1,2,3] -> 14; [4,5] -> 41"
+# sum(e * e)
+
+# Code chosen by execution: candidates are retrieved from the corpus and
+# run in a permissionless sandbox until one passes every test
+deno task code --code "palindrome" \
+  --test "isPalindrome('racecar') => true" \
+  --test "isPalindrome('abca') => false"
+```
+
+Or serve it:
+
+```sh
+deno task serve --corpus examples/corpus --port 8787
+curl -s localhost:8787/generate \
+  -d '{"prompt": "The tide comes in over", "maxTokens": 40}'
+```
+
+The response is the full result object: text, every emitted span with its source
+offsets, matched context length, score, and per-head breakdown.
+
+## How it works
+
+```
+prompt ──► tokenize ──► longest suffix match per store (suffix array)
+                              │
+                              ▼
+                    candidate spans at several
+                    backoff levels, grouped & counted
+                              │
+                              ▼
+                    four steering heads score each span
+                    continuity · frequency · relevance
+                    copy · anti-loop
+                              │
+                              ▼
+                    emit best (or sample), append to
+                    context, repeat — with provenance
+```
+
+- **The corpus is the model.** Each store is one suffix array over the
+  concatenated token ids of its documents. Any context, however long, is a
+  contiguous range in that array, found by binary search. This is the
+  infinity-gram idea: use the longest suffix of the context that actually occurs
+  in the corpus, and back off only when it does not.
+- **Spans, not tokens.** A candidate is the run of text that followed a matching
+  context somewhere in the corpus, up to a sentence boundary. Generation
+  stitches spans together; novelty comes from the stitching, fluency is borrowed
+  from real text.
+- **Heads, not logits.** Continuity rewards longer matches, frequency rewards
+  spans the corpus reaches for often, relevance rewards overlap with the
+  prompt's content words, copy rewards spans from caller-supplied context, and
+  anti-loop penalizes repeating yourself. Weights are plain numbers you can
+  override, and every span reports its breakdown.
+- **Provenance is not optional.** Each span records its store, document, and
+  character offsets, plus the exact quote. `doc.text.slice(start, end)` always
+  reproduces the quote.
+- **Refusal is a feature.** If no context match of at least `minMatch` tokens
+  exists, generation stops with `insufficient-coverage` (CLI exit code 2) rather
+  than confabulating.
+
+### Lanes
+
+| Lane      | What it does                                                                  |
+| --------- | ----------------------------------------------------------------------------- |
+| Library   | Span decoding over your corpus, as above.                                     |
+| Context   | Your prompt-side documents become a copy-boosted store.                       |
+| Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.            |
+| Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.    |
+| Code      | Retrieves candidate implementations, runs them in a sandbox, first pass wins. |
+
+The code lane's sandbox is a child Deno process with **no permissions granted**
+— no file, network, environment, or subprocess access — and a 10-second timeout.
+Candidate code and test expressions are both treated as untrusted.
+
+## Library use
+
+```ts
+import { Engine } from "./mod.ts";
+
+const engine = Engine.fromDocuments([
+  { id: "tides.md", text: "The tide comes in over the wet sand..." },
+]);
+
+const result = engine.generate("The tide comes in", { maxTokens: 40 });
+console.log(result.text);
+console.log(result.spans[0].source); // { store, document, start, end }
+console.log(result.spans[0].heads); // per-head score breakdown
+```
+
+Options include `temperature` (0 is greedy; above 0 samples from a softmax over
+span scores), `seed` for reproducible sampling, `minMatch`/`maxMatch` for the
+backoff window, `weights` for the heads, and `contextDocuments`.
+
+## What this is not
+
+- **Not a neural model.** It does not generalize the way one does. It is bounded
+  by corpus coverage, brittle to paraphrase, and its "reasoning" is retrieval,
+  constraint, and execution. That trade is the point: everything it says can be
+  traced to a source you control.
+- **Not magic about copyright.** Spans are copied verbatim. Only index text you
+  have the right to use, and mind the license of whatever corpus you ship.
+  Provenance makes attribution possible; it does not grant rights.
+- **Not yet at scale.** Stores live in memory and the suffix array is built
+  in-process. A trillion-token corpus wants an FM-index and memory-mapped
+  shards; see the roadmap.
+
+## Origin
+
+Syzygy is a clean-room, open-source take on the idea behind
+[Eclipse 1](https://failure.fail/), a hosted zero-weights language engine whose
+public page describes infinity-gram span decoding over a suffix array, four
+steering heads, and execution-verified code. Eclipse itself does not appear to
+publish its source. Nothing here is copied from it — the design notes in
+[DESIGN.md](DESIGN.md) separate what its page claims, what we inferred, and what
+we chose differently (notably: provenance on every span, refusal on insufficient
+coverage, and inspectable head scores). Syzygy is not affiliated with Eclipse or
+failure.fail.
+
+The infinity-gram approach itself comes from Liu et al.,
+[_Infini-gram: Scaling Unbounded n-gram Language Models to a Trillion
+Tokens_](https://arxiv.org/abs/2401.17377).
+
+## Roadmap
+
+- [ ] Sharded, memory-mapped stores; FM-index for large corpora
+- [ ] Web lane: fetched pages become a temporary context store, with URLs as
+      provenance
+- [ ] Evaluation harness: known-answer and synthesis benchmarks with strict
+      grading, run in CI
+- [ ] Better stitching: beam search over spans instead of greedy choice
+- [ ] Corpus tooling: build an index once, load it without re-tokenizing
+- [ ] A small web UI that shows spans lighting up in their source documents
+
+## Development
+
+```sh
+deno task test    # 19 tests, no dependencies
+deno task check   # type-check
+deno task lint
+deno task fmt
+```
+
+## License
+
+MIT. See [LICENSE](LICENSE).

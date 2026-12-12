@@ -1,0 +1,124 @@
+import { createHandler, Engine } from "../mod.ts";
+import { assert, assertEquals } from "./assert.ts";
+
+const DOCS = [
+  {
+    id: "tides.md",
+    text: "The tide comes in over the wet sand and fills the footprints. " +
+      "The tide comes in over the dark rocks and lifts the boats. " +
+      "When the tide goes out, the channels narrow to ribbons of mud.",
+  },
+  {
+    id: "garden.md",
+    text: "In the spring the gardener turns the soil and sows the beans. " +
+      "In the summer the gardener waters the beans before the heat.",
+  },
+];
+
+Deno.test("engine continues a prompt from the corpus with provenance", () => {
+  const engine = Engine.fromDocuments(DOCS);
+  const result = engine.generate("The tide comes in over", {
+    maxTokens: 24,
+  });
+  assert(!result.refused);
+  assert(result.text.length > 0);
+  assert(result.spans.length > 0);
+  for (const span of result.spans) {
+    const doc = DOCS.find((d) => d.id === span.source.document);
+    assert(doc, `unknown source document ${span.source.document}`);
+    assertEquals(
+      doc.text.slice(span.source.start, span.source.end),
+      span.quote,
+    );
+    assert(span.matchLength >= 2);
+    assert(Number.isFinite(span.score));
+  }
+});
+
+Deno.test("engine refuses when the corpus does not cover the prompt", () => {
+  const engine = Engine.fromDocuments(DOCS);
+  const result = engine.generate("Quantum chromodynamics lattice gauge");
+  assert(result.refused);
+  assertEquals(result.text, "");
+  assertEquals(result.stopReason, "insufficient-coverage");
+});
+
+Deno.test("context documents are copied from and cited", () => {
+  const engine = Engine.fromDocuments(DOCS);
+  const result = engine.generate("The lighthouse keeper writes", {
+    maxTokens: 20,
+    contextDocuments: [{
+      id: "notes.md",
+      text: "The lighthouse keeper writes the depth of the water " +
+        "in a leather book every morning.",
+    }],
+  });
+  assert(!result.refused);
+  assert(
+    result.spans.some((span) => span.source.store === "context"),
+    "expected at least one span copied from the context store",
+  );
+  assert(
+    result.spans.every((span) =>
+      span.source.store !== "context" || span.heads.copy === 1
+    ),
+  );
+});
+
+Deno.test("sampled generation is reproducible for a seed", () => {
+  const engine = Engine.fromDocuments(DOCS);
+  const options = { maxTokens: 30, temperature: 0.8, seed: 7 };
+  const first = engine.generate("The tide comes in over", options);
+  const second = engine.generate("The tide comes in over", options);
+  assertEquals(first.text, second.text);
+  assertEquals(
+    first.spans.map((s) => s.quote),
+    second.spans.map((s) => s.quote),
+  );
+});
+
+Deno.test("engine respects maxTokens", () => {
+  const engine = Engine.fromDocuments(DOCS);
+  const result = engine.generate("The tide comes in over", {
+    maxTokens: 5,
+  });
+  const tokens = result.spans.reduce(
+    (sum, span) => sum + span.text.split(/\s+/).filter(Boolean).length,
+    0,
+  );
+  assert(tokens <= 6, `emitted roughly ${tokens} tokens for maxTokens=5`);
+});
+
+Deno.test("HTTP handler serves health and generate", async () => {
+  const handler = createHandler(Engine.fromDocuments(DOCS));
+
+  const health = await handler(new Request("http://localhost/health"));
+  assertEquals(health.status, 200);
+  const healthBody = await health.json();
+  assertEquals(healthBody.ok, true);
+  assert(healthBody.tokens > 0);
+
+  const generated = await handler(
+    new Request("http://localhost/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "The tide comes in over" }),
+    }),
+  );
+  assertEquals(generated.status, 200);
+  const body = await generated.json();
+  assert(typeof body.text === "string" && body.text.length > 0);
+  assert(Array.isArray(body.spans) && body.spans.length > 0);
+
+  const bad = await handler(
+    new Request("http://localhost/generate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ prompt: "" }),
+    }),
+  );
+  assertEquals(bad.status, 400);
+
+  const missing = await handler(new Request("http://localhost/nope"));
+  assertEquals(missing.status, 404);
+});
