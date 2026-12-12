@@ -61,38 +61,97 @@ const isNumberWord = (w: string) =>
   w.split("-").every((part) => part in UNITS || part in TENS || part in SCALES);
 
 /** "forty-two", "three hundred and five", "two thousand twenty" -> digits. */
+/**
+ * Number words are read while they still form one number, by place: within a
+ * group (before "hundred" or "thousand"), at most one tens word and then one
+ * unit, and a teen or zero stands alone. "twenty one" is 21 and "three hundred
+ * and five" is 305, but "one two" is two numbers.
+ */
+type NumberState = {
+  total: number;
+  current: number;
+  tens: boolean;
+  unit: boolean;
+  closed: boolean; // a teen or zero ends its group
+  hundred: boolean;
+  thousand: boolean;
+};
+
+const START: NumberState = {
+  total: 0,
+  current: 0,
+  tens: false,
+  unit: false,
+  closed: false,
+  hundred: false,
+  thousand: false,
+};
+
+/** The state after one more word part, or null when it starts a new number. */
+function step(s: NumberState, part: string): NumberState | null {
+  if (part in TENS) {
+    if (s.tens || s.unit || s.closed) return null;
+    return { ...s, current: s.current + TENS[part], tens: true };
+  }
+  if (part in UNITS) {
+    const value = UNITS[part];
+    if (s.unit || s.closed) return null;
+    if (value >= 10 || value === 0) {
+      if (s.tens) return null;
+      return { ...s, current: s.current + value, closed: true };
+    }
+    return { ...s, current: s.current + value, unit: true };
+  }
+  if (part === "hundred") {
+    if (s.hundred || s.current >= 100) return null;
+    return {
+      ...s,
+      current: (s.current || 1) * 100,
+      hundred: true,
+      tens: false,
+      unit: false,
+      closed: false,
+    };
+  }
+  if (part === "thousand") {
+    if (s.thousand) return null;
+    return {
+      ...START,
+      total: s.total + (s.current || 1) * 1000,
+      thousand: true,
+    };
+  }
+  return null;
+}
+
+/** "forty-two", "three hundred and five", "two thousand twenty" -> digits. */
 const numberWords: Rule = {
   name: "number words",
   apply: (pieces, i) => {
+    let state = START;
     let n = 0;
     while (true) {
       const w = word(pieces[i + n]);
-      if (w && isNumberWord(w)) n++;
-      // "and" inside a number only after a scale word: "one hundred and five".
-      else if (
+      if (w && isNumberWord(w)) {
+        // A hyphenated word is one piece: all its parts fit, or it isn't read.
+        let next: NumberState | null = state;
+        for (const part of w.split("-")) next = next && step(next, part);
+        if (!next) break;
+        state = next;
+        n++;
+      } else if (
+        // "and" inside a number only after a scale word: "one hundred and five".
         w === "and" &&
         word(pieces[i + n - 1]) in SCALES &&
         isNumberWord(word(pieces[i + n + 1]))
-      )
+      ) {
         n++;
-      else break;
+      } else break;
     }
+    // An "and" the next word didn't continue belongs to the sentence.
+    while (n > 0 && word(pieces[i + n - 1]) === "and") n--;
     if (n === 0) return null;
-    let total = 0;
-    let current = 0;
-    for (const part of pieces
-      .slice(i, i + n)
-      .flatMap((p) => word(p).split("-"))) {
-      if (part === "and") continue;
-      if (part in UNITS) current += UNITS[part];
-      else if (part in TENS) current += TENS[part];
-      else if (part === "hundred") current = (current || 1) * 100;
-      else if (part === "thousand") {
-        total += (current || 1) * 1000;
-        current = 0;
-      }
-    }
-    return { length: n, text: String(total + current) };
+    return { length: n, text: String(state.total + state.current) };
   },
 };
 

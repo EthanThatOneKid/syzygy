@@ -38,6 +38,8 @@ export interface SyzygyToolsOptions {
 
 /** Where a piece of text came from: `text.slice(start, end) === quote`. */
 export type Citation = {
+  /** The store the document is in, so ids from different stores stay apart. */
+  store: string;
   document: string;
   start: number;
   end: number;
@@ -270,8 +272,8 @@ function verifiedCodeTool(engine: Engine, options: SyzygyToolsOptions) {
 }
 
 function citation(span: EmittedSpan): Citation {
-  const { document, start, end } = span.source;
-  return { document, start, end, quote: span.quote };
+  const { store, document, start, end } = span.source;
+  return { store, document, start, end, quote: span.quote };
 }
 
 function errorMessage(error: unknown): string {

@@ -69,7 +69,13 @@ test("searchCorpus returns spans, and the model sees exact citations", async () 
   assertEquals(value.text, output.text);
   assertEquals(value.citations.length, output.spans.length);
   for (const c of value.citations) {
-    assertEquals(Object.keys(c).sort(), ["document", "end", "quote", "start"]);
+    assertEquals(Object.keys(c).sort(), [
+      "document",
+      "end",
+      "quote",
+      "start",
+      "store",
+    ]);
     const doc = DOCS.find((d) => d.id === c.document)!;
     assertEquals(doc.text.slice(c.start as number, c.end as number), c.quote);
   }

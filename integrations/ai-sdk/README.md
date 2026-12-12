@@ -212,7 +212,7 @@ const { text } = await generateText({
   `{ refused: true, reason }` and never throws, so the model can say the
   corpus doesn't cover something instead of guessing.
 - **The model sees compact citations.** Through `toModelOutput`, the model
-  gets the text plus `{ document, start, end, quote }` for each span, and
+  gets the text plus `{ store, document, start, end, quote }` for each span, and
   `text.slice(start, end) === quote` always holds. Your code still gets the
   full result in `steps[].toolResults`, including per-head scores.
 - **`verifiedCode` is opt-in:** `syzygyTools(engine, { code: true })`. It runs

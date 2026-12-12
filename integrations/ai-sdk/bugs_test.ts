@@ -5,9 +5,9 @@ import { Engine } from "../../mod.ts";
 import { assertEquals } from "../../tests/assert.ts";
 import { normalizeWord } from "./matching.ts";
 import { createSyzygy } from "./mod.ts";
-import { read } from "./rewrite.ts";
+import { lex, read, rewrite } from "./rewrite.ts";
 import { BUILT_IN_PARSERS } from "./router.ts";
-import { MATH_READER, SYNTH_READER } from "./rules.ts";
+import { MATH_READER, NUMBER_WORDS, SYNTH_READER } from "./rules.ts";
 
 const engine = Engine.fromDocuments([
   { id: "x", text: "nothing relevant here" },
@@ -136,4 +136,28 @@ test("a nullable type is filled as its non-null type", async () => {
     required: ["count"],
   };
   assertEquals(await callWith(schema, "record count 7"), { count: 7 });
+});
+
+test("adjacent number words stay separate unless they form one number", () => {
+  const texts = (r: string) =>
+    rewrite(lex(r), [NUMBER_WORDS])
+      .map((p) => p.text)
+      .join(" ");
+  assertEquals(texts("one two"), "1 2");
+  assertEquals(texts("twenty one"), "21");
+  assertEquals(texts("twenty-one forty"), "21 40");
+  assertEquals(texts("three hundred and five"), "305");
+  assertEquals(texts("twelve hundred"), "1200");
+  assertEquals(texts("two thousand twenty four"), "2024");
+  assertEquals(texts("eleven twelve"), "11 12");
+  assertEquals(texts("ten and five"), "10 and 5");
+  assertEquals(texts("one hundred and"), "100 and");
+});
+
+test("a nested list is one piece", () => {
+  assertEquals(
+    lex("[[1],[2, 3]] -> 3").map((p) => p.text),
+    ["[[1],[2,3]]", "->", "3"],
+  );
+  assertEquals(read("[[1],[2]] -> 2", SYNTH_READER), null);
 });
