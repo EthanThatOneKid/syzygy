@@ -5,12 +5,14 @@
  *   tools passed in, when one fits, and emits a tool call. Otherwise it
  *   continues the request from the corpus.
  * - An answer turn (tool results follow the last user message) answers by
- *   copying from the tool results, cited as `tool:<name>`.
+ *   copying from the tool results through answer strategies and templates
+ *   (answers.ts), cited as `tool:<name>`, `input:<name>` and `template:<name>`.
  * - Text is always copied from a source and carries native citations; the
  *   full spans are in `providerMetadata.syzygy`.
  */
 import type {
   JSONObject,
+  JSONValue,
   LanguageModelV4,
   LanguageModelV4CallOptions,
   LanguageModelV4Citation,
@@ -26,6 +28,15 @@ import type {
   SharedV4Warning,
 } from "@ai-sdk/provider";
 import { type Engine, type SourceDocument, tokenize } from "../../mod.ts";
+import {
+  answer,
+  type AnswerContext,
+  type AnswerPart,
+  type AnswerStrategy,
+  BUILT_IN_TEMPLATES,
+  canonicalJson,
+  DEFAULT_ANSWER_STRATEGIES,
+} from "./answers.ts";
 import { routeToolCall, type ToolParser } from "./router.ts";
 
 export type SyzygyProviderSettings = {
@@ -34,6 +45,14 @@ export type SyzygyProviderSettings = {
   toolParsers?: Record<string, ToolParser>;
   /** Tokens to emit when the call sets no maxOutputTokens. Default 80. */
   maxTokens?: number;
+  /**
+   * Answer templates by tool name, e.g. `{ getWeather: "{city}: {temperature}°" }`.
+   * A tool's own `providerOptions.syzygy.answer` wins over these, and these
+   * win over the built-in templates for syzygy's tools.
+   */
+  answerTemplates?: Record<string, string>;
+  /** How to answer from a result; default DEFAULT_ANSWER_STRATEGIES. */
+  answerStrategies?: AnswerStrategy[];
 };
 
 export type SyzygyProvider = {
@@ -127,6 +146,113 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
     return Promise.resolve({ stream });
   }
 
+  #answerTurn(
+    request: string,
+    toolResults: ToolResultDoc[],
+    options: LanguageModelV4CallOptions,
+    inputTokens: number,
+    warnings: SharedV4Warning[],
+  ): Turn {
+    let text = "";
+    const citations: LanguageModelV4Citation[] = [];
+    const documents: Record<string, string> = {};
+    const answers: { id: string; strategy: string }[] = [];
+    for (const result of toolResults) {
+      if (text) text += "\n";
+      const { strategy, parts } = this.#answerParts(
+        request,
+        result,
+        options,
+        documents,
+      );
+      answers.push({ id: result.id, strategy });
+      for (const part of parts) {
+        const startIndex = text.length;
+        text += part.text;
+        if (!part.source) continue;
+        citations.push(
+          citation(
+            part.source.id,
+            part.source.start,
+            part.source.end,
+            startIndex,
+            part.text.length,
+            part.text,
+          ),
+        );
+      }
+    }
+    return {
+      content: [{ type: "text", text, citations }],
+      finishReason: { unified: "stop", raw: "tool-results" },
+      usage: usage(inputTokens, tokenize(text).length),
+      providerMetadata: {
+        syzygy: {
+          answeredFrom: toolResults.map((r) => r.id),
+          answers,
+          documents,
+        },
+      },
+      warnings,
+    };
+  }
+
+  /** One result's answer parts; `documents` collects what they cite. */
+  #answerParts(
+    request: string,
+    result: ToolResultDoc,
+    options: LanguageModelV4CallOptions,
+    documents: Record<string, string>,
+  ): { strategy: string; parts: AnswerPart[] } {
+    const output = result.output;
+    if (output.type !== "json") {
+      // Text, content, errors and denials are copied whole.
+      const text = renderOutput(output);
+      documents[result.id] = text;
+      return {
+        strategy: output.type,
+        parts: [
+          { text, source: { id: result.id, start: 0, end: text.length } },
+        ],
+      };
+    }
+    const suffix = result.id.slice(`tool:${result.toolName}`.length); // "" or "#2"
+    const tool = (options.tools ?? []).find(
+      (t): t is LanguageModelV4FunctionTool =>
+        t.type === "function" && t.name === result.toolName,
+    );
+    const own = (
+      tool?.providerOptions?.syzygy as { answer?: unknown } | undefined
+    )?.answer;
+    const template =
+      typeof own === "string"
+        ? own
+        : (this.#settings.answerTemplates?.[result.toolName] ??
+          BUILT_IN_TEMPLATES[result.toolName]);
+    const context: AnswerContext = {
+      request,
+      toolName: result.toolName,
+      resultId: result.id,
+      output: output.value,
+      result: canonicalJson(output.value),
+      input:
+        result.input === undefined
+          ? null
+          : canonicalJson(result.input as JSONValue),
+      inputId: `input:${result.toolName}${suffix}`,
+      template,
+      templateId: `template:${result.toolName}`,
+    };
+    const answered = answer(
+      context,
+      this.#settings.answerStrategies ?? DEFAULT_ANSWER_STRATEGIES,
+    ) ?? { strategy: "none", parts: [] };
+    documents[context.resultId] = context.result.text;
+    if (context.input) documents[context.inputId] = context.input.text;
+    if (template !== undefined) documents[context.templateId] = template;
+    return answered;
+  }
+
   #turn(options: LanguageModelV4CallOptions): Turn {
     const warnings = unsupportedSettings(options);
     const { request, context, toolResults, nonText } = readPrompt(options);
@@ -136,32 +262,13 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
 
     // Answer turn: copy the answer from the tool results.
     if (toolResults.length > 0) {
-      let text = "";
-      const citations: LanguageModelV4Citation[] = [];
-      for (const result of toolResults) {
-        if (text) text += "\n";
-        const startIndex = text.length;
-        text += result.text;
-        citations.push(
-          citation(
-            result.id,
-            0,
-            result.text.length,
-            startIndex,
-            result.text.length,
-            result.text,
-          ),
-        );
-      }
-      return {
-        content: [{ type: "text", text, citations }],
-        finishReason: { unified: "stop", raw: "tool-results" },
-        usage: usage(inputTokens, tokenize(text).length),
-        providerMetadata: {
-          syzygy: { answeredFrom: toolResults.map((r) => r.id) },
-        },
+      return this.#answerTurn(
+        request,
+        toolResults,
+        options,
+        inputTokens,
         warnings,
-      };
+      );
     }
 
     // Call turn: route to a tool when one fits.
@@ -263,7 +370,13 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
   }
 }
 
-type ToolResultDoc = { id: string; text: string };
+type ToolResultDoc = {
+  id: string;
+  toolName: string;
+  output: LanguageModelV4ToolResultOutput;
+  /** The call's input, from the assistant's tool-call part. */
+  input: unknown;
+};
 
 /**
  * The request is the last user message. The system prompt and earlier
@@ -291,6 +404,13 @@ function readPrompt(options: LanguageModelV4CallOptions): {
     return n === 1 ? id : `${id}#${n}`;
   };
   const toolResults: ToolResultDoc[] = [];
+  const callInputs = new Map<string, unknown>();
+  for (const message of prompt) {
+    if (message.role !== "assistant") continue;
+    for (const part of message.content)
+      if (part.type === "tool-call")
+        callInputs.set(part.toolCallId, part.input);
+  }
   let request = "";
   let nonText = false;
   prompt.forEach((message, i) => {
@@ -304,7 +424,9 @@ function readPrompt(options: LanguageModelV4CallOptions): {
           if (part.type === "tool-result") {
             toolResults.push({
               id: uniqueId(`tool:${part.toolName}`),
-              text: renderOutput(part.output),
+              toolName: part.toolName,
+              output: part.output,
+              input: callInputs.get(part.toolCallId),
             });
           }
         }

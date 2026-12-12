@@ -67,3 +67,22 @@ export {
   partialParseGuard,
   SYNTH_READER,
 } from "./rules.ts";
+export {
+  answer,
+  BUILT_IN_TEMPLATES,
+  canonicalJson,
+  DEFAULT_ANSWER_STRATEGIES,
+  failureAnswer,
+  firstScalarAnswer,
+  keyValueAnswer,
+  relevantFieldsAnswer,
+  templateAnswer,
+  textFieldAnswer,
+  valueText,
+} from "./answers.ts";
+export type {
+  AnswerContext,
+  AnswerPart,
+  AnswerStrategy,
+  CanonicalJson,
+} from "./answers.ts";
