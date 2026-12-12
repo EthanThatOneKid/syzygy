@@ -95,17 +95,14 @@ export class Store {
 
   /** Global start positions of every occurrence of `pattern`, or []. */
   occurrences(pattern: string[]): number[] {
-    if (pattern.length === 0) return [];
-    const patternIds: number[] = [];
-    for (const value of pattern) {
-      const id = this.#vocab.get(value);
-      if (id === undefined) return [];
-      patternIds.push(id);
-    }
-    const [lo, hi] = this.#range(patternIds);
-    const positions: number[] = [];
-    for (let i = lo; i < hi; i++) positions.push(this.#suffixArray[i]);
-    return positions;
+    const [lo, hi] = this.#patternRange(pattern);
+    return Array.from(this.#suffixArray.subarray(lo, hi));
+  }
+
+  /** Number of occurrences of `pattern`, without materializing them. */
+  count(pattern: string[]): number {
+    const [lo, hi] = this.#patternRange(pattern);
+    return hi - lo;
   }
 
   /**
@@ -119,7 +116,7 @@ export class Store {
     while (lo < hi) {
       const mid = Math.ceil((lo + hi) / 2);
       const suffix = context.slice(context.length - mid);
-      if (this.occurrences(suffix).length > 0) lo = mid;
+      if (this.count(suffix) > 0) lo = mid;
       else hi = mid - 1;
     }
     return lo;
@@ -139,17 +136,18 @@ export class Store {
   ): CandidateSpan[] {
     if (matchLength <= 0) return [];
     const pattern = context.slice(context.length - matchLength);
-    let positions = this.occurrences(pattern);
-    if (positions.length === 0) return [];
-    if (positions.length > maxOccurrences) {
-      // Evenly sample a huge occurrence set instead of taking a biased
-      // prefix of the suffix array.
-      const step = positions.length / maxOccurrences;
-      const sampled: number[] = [];
-      for (let i = 0; i < maxOccurrences; i++) {
-        sampled.push(positions[Math.floor(i * step)]);
-      }
-      positions = sampled;
+    const [lo, hi] = this.#patternRange(pattern);
+    const total = hi - lo;
+    if (total === 0) return [];
+    // Read positions straight out of the suffix-array range. A huge range is
+    // evenly sampled (instead of taking a biased prefix) without first
+    // copying every occurrence, which is what made common short patterns
+    // cost time proportional to corpus size.
+    const take = Math.min(total, maxOccurrences);
+    const step = total / take;
+    const positions: number[] = [];
+    for (let i = 0; i < take; i++) {
+      positions.push(this.#suffixArray[lo + Math.floor(i * step)]);
     }
 
     const grouped = new Map<string, CandidateSpan>();
@@ -195,6 +193,18 @@ export class Store {
       });
     }
     return [...grouped.values()];
+  }
+
+  /** Suffix-array range [lo, hi) of `pattern`; empty when a token is unknown. */
+  #patternRange(pattern: string[]): [number, number] {
+    if (pattern.length === 0) return [0, 0];
+    const patternIds: number[] = [];
+    for (const value of pattern) {
+      const id = this.#vocab.get(value);
+      if (id === undefined) return [0, 0];
+      patternIds.push(id);
+    }
+    return this.#range(patternIds);
   }
 
   /** Suffix-array range [lo, hi) of suffixes starting with `patternIds`. */

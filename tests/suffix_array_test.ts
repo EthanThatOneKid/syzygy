@@ -51,6 +51,10 @@ test("store finds occurrences and longest suffix matches", () => {
   assertEquals(store.occurrences(["nonexistent"]).length, 0);
   // A match never crosses a document boundary.
   assertEquals(store.occurrences(["sand", "the"]).length, 0);
+  assertEquals(store.count(["the", "tide"]), 2);
+  assertEquals(store.count(["over", "the"]), 2);
+  assertEquals(store.count(["nonexistent"]), 0);
+  assertEquals(store.count([]), 0);
 
   const context = ["say", "the", "tide", "comes", "in"];
   assertEquals(store.longestSuffixMatch(context, 24), 4);
@@ -70,4 +74,16 @@ test("store candidates carry exact provenance", () => {
   );
   assertEquals(candidate.quote, "over the wet sand and");
   assert(candidate.occurrences >= 1);
+});
+
+test("store candidates evenly sample a large occurrence range", () => {
+  const text = Array.from({ length: 50 }, (_, i) => `the tide w${i} .`).join(
+    " ",
+  );
+  const store = new Store("corpus", [{ id: "a.md", text }]);
+  assertEquals(store.count(["the", "tide"]), 50);
+  const sampled = store.candidates(["the", "tide"], 2, 2, 10);
+  assertEquals(sampled.length, 10);
+  const all = store.candidates(["the", "tide"], 2, 2, 400);
+  assertEquals(all.length, 50);
 });
