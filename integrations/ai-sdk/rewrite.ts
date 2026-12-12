@@ -57,7 +57,7 @@ export type Reading<T> = {
  */
 const NUMBER = String.raw`(?:(?<![\w)\]])-)?(?:\d{1,3}(?:,\d{3})+(?![\d.])|\d+(?:\.\d+)?|\.\d+)(?:\/\d+)?`;
 const LEXEME = new RegExp(
-  String.raw`\[[^\]]*\]|${NUMBER}|[A-Za-z]+(?:[-'][A-Za-z]+)*|->|=>|\S`,
+  String.raw`\[(?:[^\[\]]|\[[^\[\]]*\])*\]|${NUMBER}|[A-Za-z]+(?:[-'][A-Za-z]+)*|->|=>|\S`,
   "g",
 );
 
