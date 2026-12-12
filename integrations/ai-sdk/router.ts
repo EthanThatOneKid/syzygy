@@ -17,13 +17,7 @@ import type {
   JSONSchema7,
   LanguageModelV4FunctionTool,
 } from "@ai-sdk/provider";
-import {
-  type Engine,
-  evaluateMath,
-  keywords,
-  parseSynthSpec,
-  tokenize,
-} from "../../mod.ts";
+import { type Engine, keywords, tokenize } from "../../mod.ts";
 import {
   normalizedKeywords,
   normalizeWord,
