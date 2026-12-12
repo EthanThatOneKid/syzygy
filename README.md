@@ -8,31 +8,10 @@ instead of inventing text.
 
 The name is a real word: see [The name](#the-name).
 
-> Status: experimental, v0.3 (Bun; v0.1 was Deno). The core engine, CLI, HTTP
-> API, the math, synthesis and code lanes, and the [AI SDK
-> integration](integrations/ai-sdk) work and are tested locally (there is no
-> CI yet). Corpus scale is "fits comfortably in memory"; see the roadmap. For
-> what it is good and bad at, see [Strengths and
-> limitations](#strengths-and-limitations).
-
-## The name
-
-**Syzygy** (/ˈsɪzɪdʒi/, "SIZ-ih-jee") is an English word, not a coinage. It
-comes from Late Latin _syzygia_, from Greek _suzugia_, "a yoking together",
-from _syn-_ "together" and _zygon_ "yoke". It names a pairing or alignment in
-several fields:
-
-- **Astronomy:** three celestial bodies in a straight line, such as the Sun,
-  Earth and Moon at new and full moon. Eclipses happen at syzygy.
-- **Poetry:** two metrical feet joined as one unit.
-- **Mathematics:** a relation among the generators of a module, as in
-  Hilbert's syzygy theorem.
-- **Jungian psychology:** a pair of complementary opposites.
-
-Here the three aligned bodies are **context, corpus and execution**: what
-you asked, what the text actually says, and what can be verified by running
-it. The astronomical sense is also a nod to [Eclipse 1](#prior-art), the
-engine that inspired this one: an eclipse is a syzygy.
+> Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
+> API, lanes and [AI SDK integration](integrations/ai-sdk) work. Tests run
+> locally; there is no CI yet. Corpora must fit in memory. See
+> [Strengths and limitations](#strengths-and-limitations).
 
 ## Quickstart
 
@@ -116,26 +95,31 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
                     context, repeat — with provenance
 ```
 
-- **The corpus is the model.** Each store is one suffix array over the
-  concatenated token ids of its documents. Any context, however long, is a
-  contiguous range in that array, found by binary search. This is the
-  infinity-gram idea: use the longest suffix of the context that actually occurs
-  in the corpus, and back off only when it does not.
-- **Spans, not tokens.** A candidate is the run of text that followed a matching
+- **The corpus is the model.** Each store is one suffix array over the token
+  ids of its documents. Any context, however long, is a contiguous range in
+  that array, found by binary search. This is the infinity-gram idea: use the
+  longest suffix of the context that occurs in the corpus. Back off only when
+  it doesn't occur.
+- **Spans, not tokens.** A candidate is the text that followed a matching
   context somewhere in the corpus, up to a sentence boundary. Generation
-  stitches spans together; novelty comes from the stitching, fluency is borrowed
+  stitches spans together. Novelty comes from the stitching; fluency comes
   from real text.
-- **Heads, not logits.** Continuity rewards longer matches, frequency rewards
-  spans the corpus reaches for often, relevance rewards overlap with the
-  prompt's content words, copy rewards spans from caller-supplied context, and
-  anti-loop penalizes repeating yourself. Weights are plain numbers you can
-  override, and every span reports its breakdown.
-- **Provenance is not optional.** Each span records its store, document, and
-  character offsets, plus the exact quote. `doc.text.slice(start, end)` always
+- **Heads, not logits.** Five heads score each span:
+  - continuity rewards longer matches;
+  - frequency rewards spans the corpus uses often;
+  - relevance rewards overlap with the prompt's content words;
+  - copy rewards spans from caller-supplied context;
+  - anti-loop penalizes repetition.
+
+  The weights are plain numbers you can override, and every span reports
+  its per-head breakdown.
+
+- **Provenance on every span.** Each span records its store, document,
+  character offsets and exact quote. `doc.text.slice(start, end)` always
   reproduces the quote.
-- **Refusal is a feature.** If no context match of at least `minMatch` tokens
-  exists, generation stops with `insufficient-coverage` (CLI exit code 2) rather
-  than confabulating.
+- **Refusal instead of invention.** If no context match of at least
+  `minMatch` tokens exists, generation stops with `insufficient-coverage`
+  (CLI exit code 2).
 
 ### Lanes
 
@@ -147,11 +131,11 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 | Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.                 |
 | Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins. |
 
-The code lane runs candidates in an isolated Bun subprocess: temp working
-directory, environment stripped of inherited secrets, 10-second timeout. Bun
-has no runtime permission model, so that is process isolation, not a security
-sandbox — only verify corpora you trust, or inject a `CodeRunner` backed by an
-OS sandbox. See DESIGN.md.
+The code lane runs candidates in a Bun subprocess with a temp working
+directory, no inherited secrets in its environment, and a 10-second timeout.
+Bun has no runtime permission model, so this is process isolation, not a
+security sandbox. Only verify corpora you trust, or inject a `CodeRunner`
+backed by an OS sandbox. See [DESIGN.md](DESIGN.md).
 
 ## Library use
 
@@ -204,10 +188,10 @@ requests (with unit abbreviations declared as aliases):
 | out of scope                  | 6/6 got no call                      |
 | any request                   | 1 wrong call in 44                   |
 
-The sets are small, written by the author, and the last gains came from
-phrasings added after the hold-out set was seen; see the integration's
-README for the caveats. An LLM would get nearly every reworded request right.
-The integration has its own dependencies; the core stays dependency-free.
+The author wrote both small test sets. The last gains came from phrasings
+added after the hold-out set had been seen; the integration's README has the
+caveats. An LLM would get nearly every reworded request right. The
+integration has its own dependencies; the core has none.
 
 ## Performance
 
@@ -226,31 +210,25 @@ Ultra 7 256V with Bun 1.4.5:
 
 The markdown corpora are private notes and are not shipped. Point the script
 at any folder of your own to reproduce the numbers. Each step emits a whole
-span, about 9 tokens on average. The table was measured at v0.2.1. v0.3
-builds output from source quotes; runs interleaved with v0.2.1 were within
-noise of each other.
+span, about 9 tokens on average. The table is from v0.2.1. Runs of v0.3 interleaved
+with v0.2.1 were within noise.
 
-Memory: the index lives in the JS heap. Indexing 1M tokens of synthetic text
-took about 1s and roughly 140 MB of heap, so plan on the order of 100+ MB per
-million tokens.
+The index lives in the JS heap. Indexing 1M tokens of synthetic text took
+about 1s and roughly 140 MB, so plan on 100+ MB per million tokens.
 
-Throughput falls as the corpus grows, but slowly: lookups are binary searches
-over the suffix array. Before v0.2.1, every lookup copied all occurrences of a
-pattern, so a common word in a large corpus cost time in proportion to the
-corpus. On the 14M-token corpus that held greedy decoding to about 5.8k
-tokens/s and sampling to about 11.4k. The index is still rebuilt on every run;
-see the roadmap.
+Throughput falls slowly as the corpus grows, because lookups are binary
+searches over the suffix array. Before v0.2.1, each lookup copied every
+occurrence of a pattern. On the 14M-token corpus, that held greedy decoding
+to about 5.8k tokens/s and sampling to about 11.4k.
 
 ## Strengths and limitations
 
 ### Strengths
 
-- **Every word is traceable.** Each span carries its store, document and
-  character offsets, and `doc.text.slice(start, end)` reproduces it exactly.
-  Through the AI SDK, even answers built from tool results cite the result,
-  the call's input or the answer template for every piece.
-- **It refuses instead of inventing.** When the corpus doesn't cover a
-  prompt, generation stops with `insufficient-coverage` (CLI exit code 2).
+- **Every word is traceable** to a document and character offsets. Through
+  the AI SDK, answers built from tool results cite every piece too.
+- **It refuses instead of inventing** when the corpus doesn't cover a
+  prompt.
 - **Exact where it counts.** Math is exact rational arithmetic ("29/21", not
   1.38...). Synthesized programs fit every example given, and code is only
   returned after it passes every test.
@@ -272,8 +250,8 @@ see the roadmap.
   writes" works; "what does the lighthouse keeper write?" is usually refused,
   because questions rarely appear verbatim in a corpus.
 - **Brittle to paraphrase.** Matching is on exact words, after light
-  normalization in the AI SDK router. In tool calling, about half of reworded
-  requests get no call (13/24 right on the hold-out set).
+  normalization in the AI SDK router. Reworded tool requests often get no
+  call; see [Vercel AI SDK](#vercel-ai-sdk).
 - **Fluency is borrowed.** Output is stitched from real spans, so it reads
   well within a span but can jump between topics at the seams. Stitching is
   greedy, one span at a time.
@@ -286,9 +264,8 @@ see the roadmap.
 - **In memory and rebuilt every run.** The index isn't saved; a 14M-token
   corpus takes about 43s to index at startup and lives in the heap. A
   trillion-token corpus would need an FM-index and memory-mapped shards.
-- **The code lane is not a sandbox.** Candidates run in a Bun subprocess
-  with a stripped environment and a 10-second timeout. Only verify corpora
-  you trust, or inject a `CodeRunner` backed by an OS sandbox.
+- **The code lane is not a sandbox.** It isolates the process only; see
+  [Lanes](#lanes).
 - **Narrow lanes.** Math has no variables or functions. Synthesis picks from
   a small fixed library of list-to-number programs (`sum(e)`, `max(e)`,
   `first + last`, ...), so it can't find anything outside it. The code lane
@@ -308,6 +285,25 @@ see the roadmap.
   wording.
 - Questions whose answer isn't written in the corpus.
 - Corpora that aren't English-like text, or are too large for memory.
+
+## The name
+
+**Syzygy** (/ˈsɪzɪdʒi/, "SIZ-ih-jee") is an English word, not a coinage. It
+comes from Late Latin _syzygia_, from Greek _suzugia_, "a yoking together",
+from _syn-_ "together" and _zygon_ "yoke". It names a pairing or alignment in
+several fields:
+
+- **Astronomy:** three celestial bodies in a straight line, such as the Sun,
+  Earth and Moon at new and full moon. Eclipses happen at syzygy.
+- **Poetry:** two metrical feet joined as one unit.
+- **Mathematics:** a relation among the generators of a module, as in
+  Hilbert's syzygy theorem.
+- **Jungian psychology:** a pair of complementary opposites.
+
+Here the three aligned bodies are **context, corpus and execution**: what
+you asked, what the text actually says, and what can be verified by running
+it. The astronomical sense is also a nod to [Eclipse 1](#prior-art), the
+engine that inspired this one: an eclipse is a syzygy.
 
 ## Prior art
 
