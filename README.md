@@ -152,6 +152,26 @@ Options include `temperature` (0 is greedy; above 0 samples from a softmax over
 span scores), `seed` for reproducible sampling, `minMatch`/`maxMatch` for the
 backoff window, `weights` for the heads, and `contextDocuments`.
 
+## Vercel AI SDK
+
+[`integrations/ai-sdk`](integrations/ai-sdk) exposes the lanes as AI SDK tools.
+An LLM decides when to search the corpus, do exact math, find a function from
+examples, or verify code, and each answer comes back cited or verified.
+Refusals are tool results, so the model can say a source doesn't cover
+something instead of guessing.
+
+```ts
+const { text } = await generateText({
+  model: "anthropic/claude-sonnet-5.5",
+  tools: syzygyTools(Engine.fromDocuments(docs)),
+  stopWhen: isStepCount(5),
+  prompt: "What does the lighthouse keeper write? Cite the source.",
+});
+```
+
+The integration has its own dependencies (`ai@^7`); the core stays
+dependency-free.
+
 ## Performance
 
 Generation runs on one CPU core with no GPU. `bun run bench [DIR]` indexes
@@ -225,6 +245,13 @@ bun test          # no dependencies
 bun check         # type-check
 bun fmt           # format
 bun run bench     # throughput on examples/corpus, or pass a folder
+```
+
+`bun test` runs the core tests only (see `bunfig.toml`). The AI SDK
+integration has its own:
+
+```sh
+cd integrations/ai-sdk && bun install && bun test
 ```
 
 ## License

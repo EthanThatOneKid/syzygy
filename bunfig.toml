@@ -1,0 +1,4 @@
+[test]
+# Core tests only. The AI SDK integration has its own dependencies:
+# cd integrations/ai-sdk && bun install && bun test
+root = "tests"
