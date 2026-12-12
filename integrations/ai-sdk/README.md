@@ -35,7 +35,7 @@ tool, continue text from the corpus, and refuse. No API key is needed.
 1. **Parsers.** Syzygy's own `exactMath` and `synthesizeFunction` have built-in
    parsers. Pass your own with `createSyzygy({ engine, toolParsers })`: each
    one turns a request into a tool input, or returns null. The longest parse
-   wins.
+   wins. See [Reading arguments in words](#reading-arguments-in-words).
 2. **Schema.** Other tools are scored by the keywords they share with the
    request: name, description, property names, enum values and
    `inputExamples`. Required arguments are then filled by type, from an enum
@@ -104,25 +104,85 @@ declared as aliases.
 | holdout             | Exact wording | Reworded | Wrong calls | Out of scope, no call |
 | ------------------- | ------------- | -------- | ----------- | --------------------- |
 | v0.3.0 (before #10) | 18/20         | 1/24     | 6/44        | 6/6                   |
-| schema only         | 19/20         | 2/24     | 4/44        | 6/6                   |
-| schema + aliases    | 19/20         | 6/24     | 4/44        | 6/6                   |
+| + #10, aliases      | 19/20         | 6/24     | 4/44        | 6/6                   |
+| + #11, schema only  | 19/20         | 7/24     | 1/44        | 6/6                   |
+| + #11, aliases      | 19/20         | 11/24    | 1/44        | 6/6                   |
 
-On the original set, with aliases: 19/20 exact, 6/24 reworded, and 6/6 out
-of scope with no call. The first two columns count requests with the right
-tool and arguments. A wrong call is a call with the wrong tool or wrong
-arguments.
+On the original set, with aliases: 19/20 exact, 16/24 reworded, 1 wrong
+call, and 6/6 out of scope with no call. #11's vocabulary was chosen from the
+original set's failures, so its jump there (6 to 16) overstates the gain. The
+first two columns count requests with the right tool and arguments. A wrong
+call is a call with the wrong tool or wrong arguments.
 
 What's still missed:
 
-- **Math and function examples in words** ("8 times 12", "[2,2] should
-  become 4"). Three math requests are wrong calls: "add 2/9 to 5/9" is called
-  with just "2/9". #11 targets these.
+- **Wording outside the closed vocabulary:** "add X to Y", "take X away
+  from Y", "a third of X", and function examples in prose ("[2,2] should
+  become 4"). The partial-parse guard turns these into no call instead of a
+  wrong one.
 - **Search requests phrased as questions** that share no words with the
   search tool. #12 targets these.
 - **Units with no digit** ("put a foot into centimetres").
 
 Planned improvements are tracked in
 [#14](https://github.com/EthanThatOneKid/syzygy/issues/14).
+
+### Reading arguments in words
+
+The built-in parsers are _readers_ (`rewrite.ts`), and you can build your own
+for your own tool:
+
+- `lex` splits the request into pieces, each with its position.
+- A **rule set** rewrites runs of pieces into canonical text, grouped by
+  purpose. The new piece spans the words it replaced, so positions still
+  point at the original request.
+- A **reader** is a purpose: rule sets, an `accept` check on the canonical
+  text, and an optional `guard` that rejects a span whose neighbors show it's
+  only part of what was meant. `read` returns the longest accepted span.
+
+Syzygy's rule sets (`rules.ts`, #11) have a closed vocabulary:
+
+- **Numbers:** number words up to the thousands.
+- **Fractions:** half, third, quarter, fifth to tenth.
+- **Operators:** plus, minus, times, "multiplied by", "divided by", over.
+- **Arithmetic forms:** "add X and Y", "subtract X from Y", "multiply X by Y",
+  "divide X by Y", "half of X".
+- **Function examples:** `[..] => n`, `[..] gives n`, `[..] into n` and
+  `f([..]) = n`.
+
+`exactMath`'s reader uses `partialParseGuard()`. "add 2/9 to 5/9" gets no
+call, rather than a call with just "2/9".
+
+A new purpose is a rule set plus a reader:
+
+```ts
+import {
+  createSyzygy,
+  NUMBER_WORDS,
+  pattern,
+  readerParser,
+} from "syzygy-ai-sdk";
+
+const percent = readerParser("percent", {
+  purpose: "a percentage",
+  ruleSets: [
+    NUMBER_WORDS,
+    {
+      purpose: "percent",
+      rules: [
+        pattern(
+          "n percent",
+          [(p) => /^\d+$/.test(p.text), "percent"],
+          ([n]) => `${n}%`,
+        ),
+      ],
+    },
+  ],
+  accept: (text) => (/^\d+%$/.test(text) ? text : null),
+});
+const syzygy = createSyzygy({ engine, toolParsers: { setVolume: percent } });
+// "set the volume to sixty percent" -> setVolume({ percent: "60%" }), citing "sixty percent".
+```
 
 ## Syzygy as tools for an LLM
 

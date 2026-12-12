@@ -37,3 +37,33 @@ export type {
 } from "./router.ts";
 export { normalizeWord, pickEnums } from "./matching.ts";
 export type { EnumPick } from "./matching.ts";
+export {
+  lex,
+  pattern,
+  phrase,
+  read,
+  readerParser,
+  render,
+  rewrite,
+  word,
+} from "./rewrite.ts";
+export type {
+  Piece,
+  Reader,
+  Reading,
+  Rewrite,
+  Rule,
+  RuleSet,
+} from "./rewrite.ts";
+export {
+  ARITHMETIC_FORMS,
+  ARITHMETIC_RULE_SETS,
+  FRACTION_WORDS,
+  FUNCTION_EXAMPLE_NOTATION,
+  FUNCTION_EXAMPLE_SEPARATORS,
+  MATH_READER,
+  NUMBER_WORDS,
+  OPERATOR_WORDS,
+  partialParseGuard,
+  SYNTH_READER,
+} from "./rules.ts";
