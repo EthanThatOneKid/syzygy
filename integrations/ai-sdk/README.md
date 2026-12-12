@@ -66,8 +66,8 @@ tool, continue text from the corpus, and refuse. No API key is needed.
 when nothing fits, which `generateText` reports as `ToolChoiceViolationError`.
 
 **Answer turn** (tool results follow the request): the answer is copied from
-the results, rendered as text, and cited as `tool:<name>`. That's one tool call
-per user turn; syzygy doesn't plan several steps.
+the results, as described in [Answers from tool results](#answers-from-tool-results).
+That's one tool call per user turn; syzygy doesn't plan several steps.
 
 **Text** is copied from the corpus, from the system prompt or earlier messages
 (cited as `context:system`, `context:user-1`, and so on), or from tool
@@ -183,6 +183,63 @@ const percent = readerParser("percent", {
 const syzygy = createSyzygy({ engine, toolParsers: { setVolume: percent } });
 // "set the volume to sixty percent" -> setVolume({ percent: "60%" }), citing "sixty percent".
 ```
+
+### Answers from tool results
+
+An answer is built from parts, and each part is copied from a document and
+cited by position (#9):
+
+| Document id       | What it holds                                         |
+| ----------------- | ----------------------------------------------------- |
+| `tool:<name>`     | the result as canonical JSON (keys sorted, no spaces) |
+| `input:<name>`    | the call's input, as canonical JSON                   |
+| `template:<name>` | the tool's answer template, for its fixed words       |
+
+Only formatting between copied parts, such as ": " and line breaks, is
+uncited. The documents are in `providerMetadata.syzygy.documents`, so every
+citation can be checked against its source. A repeated tool's documents get
+`#2`, `#3` and so on.
+
+**Templates.** Give a tool an answer template:
+
+```ts
+const weather = tool({
+  // ...
+  providerOptions: {
+    syzygy: { answer: "{input.city}: {temperatureC}°C and {conditions}." },
+  },
+  execute: async ({ city }) => ({ temperatureC: 21, conditions: "sunny" }),
+});
+// "what's the weather in Lisbon?" -> "Lisbon: 21°C and sunny."
+```
+
+- **Placeholders:** a placeholder is a dotted path into the result
+  (`{forecast.0.high}`), or `{input.<path>}` into the call's input. If any
+  placeholder has no value, the template is dropped and the next strategy
+  answers.
+- **Where templates come from,** in priority order: the tool's
+  `providerOptions`, then `createSyzygy({ answerTemplates: { toolName: "..." } })`,
+  then the built-ins for syzygy's own tools. The built-ins are `exactMath`
+  ("{expression} = {exact}"), `synthesizeFunction` ("{program}"),
+  `searchCorpus` ("{text}") and `verifiedCode` ("{code}").
+
+**Strategies.** Answers come from a chain of strategies; the first that
+answers wins. `DEFAULT_ANSWER_STRATEGIES` is:
+
+1. `failureAnswer`: a refusal or an error is answered as itself, never
+   templated.
+2. `templateAnswer`.
+3. `textFieldAnswer`: the result's `text` field.
+4. `relevantFieldsAnswer`: fields whose names share words with the request.
+   "what's the temperature?" gives the `temperature` value.
+5. `firstScalarAnswer`.
+6. `keyValueAnswer`: `key: value` lines.
+
+Text results, errors and denials are copied whole. To change how answers
+are made, put your own strategy in front:
+`createSyzygy({ engine, answerStrategies: [mine, ...DEFAULT_ANSWER_STRATEGIES] })`.
+A strategy gets the request, the result and input as canonical JSON with the
+position of every value, and the template. It returns parts or null.
 
 ## Syzygy as tools for an LLM
 

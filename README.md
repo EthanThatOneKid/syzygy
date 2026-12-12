@@ -171,7 +171,7 @@ const result = await generateText({
   tools: { ...syzygyTools(engine), weather },
   stopWhen: isStepCount(3),
   prompt: "what is 2/3 + 5/7?",
-}); // → exactMath({ expression: "2/3 + 5/7" }), answer "exact: 29/21", cited
+}); // → exactMath({ expression: "2/3 + 5/7" }), answer "2/3 + 5/7 = 29/21", cited
 ```
 
 Tool calling without weights works when the request uses the tool's words: 15

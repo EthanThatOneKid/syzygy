@@ -31,7 +31,11 @@ const weather = tool({
     properties: { city: { type: "string" } },
     required: ["city"],
   }),
-  execute: ({ city }) => `${city}: 21°C and sunny.`,
+  // The answer template: fixed words plus fields of the result and the input.
+  providerOptions: {
+    syzygy: { answer: "{input.city}: {temperatureC}°C and {conditions}." },
+  },
+  execute: () => ({ temperatureC: 21, conditions: "sunny", humidity: 0.6 }),
 });
 
 for (const prompt of [
