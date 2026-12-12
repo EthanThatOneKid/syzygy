@@ -6,9 +6,7 @@ explicit scoring heads, and citing the exact document and character offsets
 every span came from. When the corpus does not cover a prompt, it refuses
 instead of inventing text.
 
-A syzygy is the alignment of three bodies. Here the three are **context, corpus,
-and execution**: what you asked, what the text actually says, and what can be
-verified by running it.
+The name is a real word: see [The name](#the-name).
 
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The core engine, CLI, HTTP
 > API, the math, synthesis and code lanes, and the [AI SDK
@@ -16,6 +14,25 @@ verified by running it.
 > CI yet). Corpus scale is "fits comfortably in memory"; see the roadmap. For
 > what it is good and bad at, see [Strengths and
 > limitations](#strengths-and-limitations).
+
+## The name
+
+**Syzygy** (/ˈsɪzɪdʒi/, "SIZ-ih-jee") is an English word, not a coinage. It
+comes from Late Latin _syzygia_, from Greek _suzugia_, "a yoking together",
+from _syn-_ "together" and _zygon_ "yoke". It names a pairing or alignment in
+several fields:
+
+- **Astronomy:** three celestial bodies in a straight line, such as the Sun,
+  Earth and Moon at new and full moon. Eclipses happen at syzygy.
+- **Poetry:** two metrical feet joined as one unit.
+- **Mathematics:** a relation among the generators of a module, as in
+  Hilbert's syzygy theorem.
+- **Jungian psychology:** a pair of complementary opposites.
+
+Here the three aligned bodies are **context, corpus and execution**: what
+you asked, what the text actually says, and what can be verified by running
+it. The astronomical sense is also a nod to [Eclipse 1](#prior-art), the
+engine that inspired this one: an eclipse is a syzygy.
 
 ## Quickstart
 
@@ -292,21 +309,51 @@ see the roadmap.
 - Questions whose answer isn't written in the corpus.
 - Corpora that aren't English-like text, or are too large for memory.
 
-## Origin
+## Prior art
 
-Syzygy is a clean-room, open-source take on the idea behind
-[Eclipse 1](https://failure.fail/), a hosted zero-weights language engine whose
-public page describes infinity-gram span decoding over a suffix array, four
-steering heads, and execution-verified code. Eclipse itself does not appear to
-publish its source. Nothing here is copied from it — the design notes in
-[DESIGN.md](DESIGN.md) separate what its page claims, what we inferred, and what
-we chose differently (notably: provenance on every span, refusal on insufficient
-coverage, and inspectable head scores). Syzygy is not affiliated with Eclipse or
-failure.fail.
+Syzygy combines old ideas. In rough historical order:
 
-The infinity-gram approach itself comes from Liu et al.,
-[_Infini-gram: Scaling Unbounded n-gram Language Models to a Trillion
-Tokens_](https://arxiv.org/abs/2401.17377).
+- **Markov chains.** Andrey Markov introduced chains of dependent events in
+  1913 by counting letter sequences in Pushkin's _Eugene Onegin_
+  ([English translation, 2006](https://doi.org/10.1017/S0269889706001074)).
+  Syzygy is a variable-order Markov chain over words: what comes next depends
+  on the longest suffix of the context that occurs in the corpus. It departs
+  from a classic chain by emitting whole spans, scoring them with explicit
+  heads instead of transition probabilities, and keeping provenance.
+- **n-gram text generation.** Claude Shannon generated text from letter and
+  word n-gram statistics in
+  [_A Mathematical Theory of Communication_](https://doi.org/10.1002/j.1538-7305.1948.tb01338.x)
+  (1948), the first n-gram language model.
+- **Back-off.** Slava Katz's
+  [back-off](https://doi.org/10.1109/TASSP.1987.1165125) (1987) falls back to
+  a shorter context when a longer one is unseen. Syzygy backs off the same
+  way, from the longest matching suffix down to `minMatch`.
+- **Suffix arrays.** Udi Manber and Gene Myers'
+  [suffix arrays](https://doi.org/10.1137/0222058) (1990; journal version 1993) find every occurrence of a pattern by binary search. They are
+  syzygy's index.
+- **Retrieval and copying in language models.** Nearest-neighbor language
+  models ([kNN-LM](https://arxiv.org/abs/1911.00172), Khandelwal et al., 2020)
+  mix a neural model with retrieved examples, and
+  [_Copy Is All You Need_](https://arxiv.org/abs/2307.06962) (Lan et al., 2023) generates by copying text segments from a corpus. Syzygy copies spans
+  too, with no neural model at all.
+- **Infini-gram.** Liu et al.,
+  [_Infini-gram: Scaling Unbounded n-gram Language Models to a Trillion
+  Tokens_](https://arxiv.org/abs/2401.17377) (2024), use suffix arrays to
+  make n-grams of unbounded length practical. Syzygy's span decoding is this
+  idea, applied to generation.
+- **Programming by example.** The synthesis lane follows enumerative
+  programming by example, as in FlashFill
+  ([Gulwani, 2011](https://doi.org/10.1145/1926385.1926423)): try programs
+  simplest first and keep one that fits every example.
+- **Eclipse 1.** Syzygy is a clean-room, open-source take on
+  [Eclipse 1](https://failure.fail/), a hosted zero-weights language engine.
+  Its public page describes infinity-gram span decoding over a suffix array,
+  four steering heads, and execution-verified code. Eclipse doesn't appear to
+  publish its source, and nothing here is copied from it.
+  [DESIGN.md](DESIGN.md) separates what its page claims, what we inferred,
+  and what we chose differently. Syzygy adds provenance on every span,
+  refusal on insufficient coverage, inspectable head scores, and a fifth head
+  (frequency). Syzygy is not affiliated with Eclipse or failure.fail.
 
 ## Roadmap
 
