@@ -10,9 +10,12 @@ A syzygy is the alignment of three bodies. Here the three are **context, corpus,
 and execution**: what you asked, what the text actually says, and what can be
 verified by running it.
 
-> Status: experimental, v0.3 (Bun; v0.1 was Deno). The core engine, CLI, HTTP API, and the math,
-> synthesis, and code lanes work and are tested. Corpus scale is currently "fits
-> comfortably in memory"; see the roadmap.
+> Status: experimental, v0.3 (Bun; v0.1 was Deno). The core engine, CLI, HTTP
+> API, the math, synthesis and code lanes, and the [AI SDK
+> integration](integrations/ai-sdk) work and are tested locally (there is no
+> CI yet). Corpus scale is "fits comfortably in memory"; see the roadmap. For
+> what it is good and bad at, see [Strengths and
+> limitations](#strengths-and-limitations).
 
 ## Quickstart
 
@@ -87,7 +90,7 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
                     backoff levels, grouped & counted
                               │
                               ▼
-                    four steering heads score each span
+                    five steering heads score each span
                     continuity · frequency · relevance
                     copy · anti-loop
                               │
@@ -174,11 +177,20 @@ const result = await generateText({
 }); // → exactMath({ expression: "2/3 + 5/7" }), answer "2/3 + 5/7 = 29/21", cited
 ```
 
-Tool calling without weights works when the request uses the tool's words: 15
-of 20 such test requests got the right tool and arguments, and none of the 6
-out-of-scope requests got a call. Reworded requests mostly get no call (see
-the integration's README). The integration has its own dependencies; the core
-stays dependency-free.
+How well syzygy calls tools without weights, on a hold-out set of 50
+requests (with unit abbreviations declared as aliases):
+
+| Requests                      | Result                               |
+| ----------------------------- | ------------------------------------ |
+| worded like the tool's schema | 20/20 right tool and arguments       |
+| reworded                      | 13/24 right; the rest mostly no call |
+| out of scope                  | 6/6 got no call                      |
+| any request                   | 1 wrong call in 44                   |
+
+The sets are small, written by the author, and the last gains came from
+phrasings added after the hold-out set was seen; see the integration's
+README for the caveats. An LLM would get nearly every reworded request right.
+The integration has its own dependencies; the core stays dependency-free.
 
 ## Performance
 
@@ -197,7 +209,13 @@ Ultra 7 256V with Bun 1.4.5:
 
 The markdown corpora are private notes and are not shipped. Point the script
 at any folder of your own to reproduce the numbers. Each step emits a whole
-span, about 9 tokens on average.
+span, about 9 tokens on average. The table was measured at v0.2.1. v0.3
+builds output from source quotes; runs interleaved with v0.2.1 were within
+noise of each other.
+
+Memory: the index lives in the JS heap. Indexing 1M tokens of synthetic text
+took about 1s and roughly 140 MB of heap, so plan on the order of 100+ MB per
+million tokens.
 
 Throughput falls as the corpus grows, but slowly: lookups are binary searches
 over the suffix array. Before v0.2.1, every lookup copied all occurrences of a
@@ -206,18 +224,73 @@ corpus. On the 14M-token corpus that held greedy decoding to about 5.8k
 tokens/s and sampling to about 11.4k. The index is still rebuilt on every run;
 see the roadmap.
 
-## What this is not
+## Strengths and limitations
 
-- **Not a neural model.** It does not generalize the way one does. It is bounded
-  by corpus coverage, brittle to paraphrase, and its "reasoning" is retrieval,
-  constraint, and execution. That trade is the point: everything it says can be
-  traced to a source you control.
-- **Not magic about copyright.** Spans are copied verbatim. Only index text you
-  have the right to use, and mind the license of whatever corpus you ship.
-  Provenance makes attribution possible; it does not grant rights.
-- **Not yet at scale.** Stores live in memory and the suffix array is built
-  in-process. A trillion-token corpus wants an FM-index and memory-mapped
-  shards; see the roadmap.
+### Strengths
+
+- **Every word is traceable.** Each span carries its store, document and
+  character offsets, and `doc.text.slice(start, end)` reproduces it exactly.
+  Through the AI SDK, even answers built from tool results cite the result,
+  the call's input or the answer template for every piece.
+- **It refuses instead of inventing.** When the corpus doesn't cover a
+  prompt, generation stops with `insufficient-coverage` (CLI exit code 2).
+- **Exact where it counts.** Math is exact rational arithmetic ("29/21", not
+  1.38...). Synthesized programs fit every example given, and code is only
+  returned after it passes every test.
+- **Cheap and private.** No GPU, no API key, no network, no weights to
+  download, no dependencies in the core. Tens of thousands of tokens per
+  second on one CPU core (see [Performance](#performance)).
+- **Deterministic and inspectable.** Greedy decoding (temperature 0) gives
+  the same output every time. Every span reports its per-head scores, and the
+  head weights are plain numbers you can change.
+- **You control the knowledge.** Changing what it knows means changing the
+  files you index: no training, no fine-tuning.
+
+### Limitations
+
+- **It only knows your corpus.** It can't answer what isn't written there,
+  and it doesn't generalize or reason the way a neural model does. Its
+  "reasoning" is retrieval, exact math, enumeration and test execution.
+- **It continues text; it doesn't answer questions.** "The lighthouse keeper
+  writes" works; "what does the lighthouse keeper write?" is usually refused,
+  because questions rarely appear verbatim in a corpus.
+- **Brittle to paraphrase.** Matching is on exact words, after light
+  normalization in the AI SDK router. In tool calling, about half of reworded
+  requests get no call (13/24 right on the hold-out set).
+- **Fluency is borrowed.** Output is stitched from real spans, so it reads
+  well within a span but can jump between topics at the seams. Stitching is
+  greedy, one span at a time.
+- **Copied verbatim.** Only index text you have the right to use, and mind
+  the license of any corpus you ship. Provenance makes attribution possible;
+  it does not grant rights.
+- **English-shaped tokenizer.** Words are runs of ASCII letters and digits.
+  Accented letters and non-Latin scripts are split into single characters
+  ("café" is `caf` + `é`), so matching in other languages is poor.
+- **In memory and rebuilt every run.** The index isn't saved; a 14M-token
+  corpus takes about 43s to index at startup and lives in the heap. A
+  trillion-token corpus would need an FM-index and memory-mapped shards.
+- **The code lane is not a sandbox.** Candidates run in a Bun subprocess
+  with a stripped environment and a 10-second timeout. Only verify corpora
+  you trust, or inject a `CodeRunner` backed by an OS sandbox.
+- **Narrow lanes.** Math has no variables or functions. Synthesis picks from
+  a small fixed library of list-to-number programs (`sum(e)`, `max(e)`,
+  `first + last`, ...), so it can't find anything outside it. The code lane
+  only finds functions that already exist in the corpus.
+
+### Good fits
+
+- Search and quoting over your own notes or docs, with exact citations.
+- A cited or verified tool for an LLM: grounded quotes, exact arithmetic,
+  checked code (see [Vercel AI SDK](#vercel-ai-sdk)).
+- A predictable, free fallback model for structured or command-like
+  requests, where no call is acceptable but a wrong one isn't.
+
+### Poor fits
+
+- Open-ended chat, summaries, explanations, or anything that needs new
+  wording.
+- Questions whose answer isn't written in the corpus.
+- Corpora that aren't English-like text, or are too large for memory.
 
 ## Origin
 
