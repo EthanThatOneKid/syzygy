@@ -17,19 +17,15 @@ import type {
   JSONSchema7,
   LanguageModelV4FunctionTool,
 } from "@ai-sdk/provider";
-import {
-  type Engine,
-  evaluateMath,
-  keywords,
-  parseSynthSpec,
-  tokenize,
-} from "../../mod.ts";
+import { type Engine, keywords, tokenize } from "../../mod.ts";
 import {
   normalizedKeywords,
   normalizeWord,
   pickEnums,
   toolAliases,
 } from "./matching.ts";
+import { readerParser } from "./rewrite.ts";
+import { MATH_READER, SYNTH_READER } from "./rules.ts";
 
 /** A filled argument and where it came from in the request. */
 export type ArgumentSpan = {
@@ -62,25 +58,8 @@ export type RouteOptions = {
 
 /** Parsers for syzygy's own tools (integrations/ai-sdk/tools.ts). */
 export const BUILT_IN_PARSERS: Record<string, ToolParser> = {
-  exactMath: (request) =>
-    longestSpan(request, "expression", (text) => {
-      if (!/[+\-*/^]/.test(text) || !/\d/.test(text)) return false;
-      try {
-        evaluateMath(text);
-        return true;
-      } catch {
-        return false;
-      }
-    }),
-  synthesizeFunction: (request) =>
-    longestSpan(request, "examples", (text) => {
-      if (!text.includes("->")) return false;
-      try {
-        return parseSynthSpec(text).length > 0;
-      } catch {
-        return false;
-      }
-    }),
+  exactMath: readerParser("expression", MATH_READER),
+  synthesizeFunction: readerParser("examples", SYNTH_READER),
 };
 
 export function routeToolCall(
