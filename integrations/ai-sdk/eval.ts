@@ -48,20 +48,48 @@ const UNITS: Record<string, string> = {
   pounds: "lb",
 };
 const unitEnum = Object.keys(UNITS);
-const convertUnits = tool({
-  description: "Convert an amount between units of length or mass.",
-  inputSchema: jsonSchema<{ amount: number; from: string; to: string }>({
-    type: "object",
-    properties: {
-      amount: { type: "number" },
-      from: { type: "string", enum: unitEnum },
-      to: { type: "string", enum: unitEnum },
-    },
-    required: ["amount", "from", "to"],
-  }),
-  execute: () => "ok",
-});
-const tools = { ...syzygyTools(engine), convertUnits };
+/**
+ * Standard unit abbreviations a developer would declare (#10). Written from
+ * general knowledge, not from the test sets. "in" is left out on purpose: it
+ * is also a cue word.
+ */
+const UNIT_ALIASES = {
+  km: "kilometers",
+  mi: "miles",
+  m: "meters",
+  ft: "feet",
+  foot: "feet",
+  cm: "centimeters",
+  kg: "kilograms",
+  kilo: "kilograms",
+  lb: "pounds",
+  lbs: "pounds",
+};
+
+function convertUnitsTool(aliases?: Record<string, string>) {
+  return tool({
+    description: "Convert an amount between units of length or mass.",
+    inputSchema: jsonSchema<{ amount: number; from: string; to: string }>({
+      type: "object",
+      properties: {
+        amount: { type: "number" },
+        from: { type: "string", enum: unitEnum },
+        to: { type: "string", enum: unitEnum },
+      },
+      required: ["amount", "from", "to"],
+    }),
+    providerOptions: aliases ? { syzygy: { aliases } } : undefined,
+    execute: () => "ok",
+  });
+}
+
+const CONFIGS = {
+  "schema only": { ...syzygyTools(engine), convertUnits: convertUnitsTool() },
+  "schema + aliases": {
+    ...syzygyTools(engine),
+    convertUnits: convertUnitsTool(UNIT_ALIASES),
+  },
+};
 const model = createSyzygy({ engine })();
 
 function argsRight(c: Case, input: Record<string, unknown>): boolean {
@@ -96,7 +124,11 @@ function argsRight(c: Case, input: Record<string, unknown>): boolean {
 
 type Row = { wording: Wording; tool: boolean; args: boolean; refused: boolean };
 
-async function runSet(name: string, cases: Case[]): Promise<void> {
+async function runSet(
+  name: string,
+  cases: Case[],
+  tools: (typeof CONFIGS)[keyof typeof CONFIGS],
+): Promise<void> {
   console.log(`\n## ${name} (${cases.length} requests)\n`);
   const rows: Row[] = [];
   for (const c of cases) {
@@ -133,6 +165,7 @@ async function runSet(name: string, cases: Case[]): Promise<void> {
     ["Right tool", (r: Row) => r.tool],
     ["Right tool and arguments", (r: Row) => r.args],
     ["No call (in scope)", (r: Row) => r.refused],
+    ["Wrong call (in scope)", (r: Row) => !r.refused && !r.args],
   ] as const) {
     const cells = [of("exact"), of("reworded"), inScope].map((set) =>
       pct(set.filter(ok).length, set.length),
@@ -145,8 +178,10 @@ async function runSet(name: string, cases: Case[]): Promise<void> {
   );
 }
 
-for (const name of selected) {
-  if (!SETS[name])
-    throw new Error(`unknown set "${name}"; use original or holdout`);
-  await runSet(name, SETS[name]);
+for (const [config, tools] of Object.entries(CONFIGS)) {
+  for (const name of selected) {
+    if (!SETS[name])
+      throw new Error(`unknown set "${name}"; use original or holdout`);
+    await runSet(`${name}, ${config}`, SETS[name], tools);
+  }
 }

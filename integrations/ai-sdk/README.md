@@ -41,8 +41,22 @@ tool, continue text from the corpus, and refuse. No API key is needed.
    `inputExamples`. Required arguments are then filled by type, from an enum
    value in the request, a number, `true`/`false`, a `[..]` list, a
    `pattern` match, a quoted string, or the leftover text. Syzygy's own
-   `searchCorpus` takes the longest span the corpus covers. Optional
-   arguments are filled only from an enum match.
+   `searchCorpus` takes the longest span the corpus covers that contains a
+   real word. Optional arguments are filled only from an enum match.
+
+   Words match loosely, by a small fixed set of rules (#10):
+   - **Normalization:** case, plurals (`-s`, `-es`, `-ies`) and US/UK
+     spellings (`-re`/`-er`, `-ise`/`-ize`, `-our`/`-or`). So "metres"
+     matches `meters`.
+   - **Aliases a tool declares:**
+     `providerOptions: { syzygy: { aliases: { km: "kilometers" } } }`.
+     Abbreviations can't be guessed, so declare them.
+   - **Cue words:** when several properties share an enum, a value after
+     "to", "into", "in" or "as" fills the target-like property (named or
+     described as to, target or destination), and a value right after a
+     number or "from" fills the source-like one. So "how many feet are in 3
+     meters" gives `from: "meters"`, `to: "feet"`.
+
 3. **Call** the best tool whose required arguments are all filled. Each
    argument's `[start, end)` position in the request is in
    `providerMetadata.syzygy.arguments`. If no tool fits, syzygy continues the
@@ -79,24 +93,36 @@ provider-defined tools and file parts return `unsupported` warnings.
 `bun run eval` runs two sets of 50 requests from
 [`experiments/tool-router`](../../experiments/tool-router) through
 `generateText`. Syzygy's own tools come from `syzygyTools`, and `convertUnits`
-is an ordinary developer tool with an enum of unit names.
+is an ordinary developer tool with an enum of unit names. It is scored twice:
+with the schema alone, and with a standard list of unit abbreviations
+declared as aliases.
 
 - **original:** the set from #3. #6 was tuned while looking at it, so it
   flatters the router.
-- **holdout** (#7): written before any later router change and never tuned
-  against. Treat this one as the real score.
+- **holdout** (#7): never tuned against. Treat this one as the real score.
 
-| Right tool and arguments | Exact wording | Reworded  | Out of scope, no call |
-| ------------------------ | ------------- | --------- | --------------------- |
-| original                 | 15/20 (75%)   | 2/24 (8%) | 6/6                   |
-| holdout                  | 18/20 (90%)   | 1/24 (4%) | 6/6                   |
+| holdout             | Exact wording | Reworded | Wrong calls | Out of scope, no call |
+| ------------------- | ------------- | -------- | ----------- | --------------------- |
+| v0.3.0 (before #10) | 18/20         | 1/24     | 6/44        | 6/6                   |
+| schema only         | 19/20         | 2/24     | 4/44        | 6/6                   |
+| schema + aliases    | 19/20         | 6/24     | 4/44        | 6/6                   |
 
-Most misses are a request that doesn't use the schema's words. The enum lists
-`kilometers`, so "km" and "kg" don't match, and "how many feet are in 3
-meters" fills the units in the wrong order. To fix cases like these, put the
-spellings users type in your enum, or pass a `toolParser`. Reworded requests
-usually get no call rather than a wrong one. Planned improvements are tracked
-in [#14](https://github.com/EthanThatOneKid/syzygy/issues/14).
+On the original set, with aliases: 19/20 exact, 6/24 reworded, and 6/6 out
+of scope with no call. The first two columns count requests with the right
+tool and arguments. A wrong call is a call with the wrong tool or wrong
+arguments.
+
+What's still missed:
+
+- **Math and function examples in words** ("8 times 12", "[2,2] should
+  become 4"). Three math requests are wrong calls: "add 2/9 to 5/9" is called
+  with just "2/9". #11 targets these.
+- **Search requests phrased as questions** that share no words with the
+  search tool. #12 targets these.
+- **Units with no digit** ("put a foot into centimetres").
+
+Planned improvements are tracked in
+[#14](https://github.com/EthanThatOneKid/syzygy/issues/14).
 
 ## Syzygy as tools for an LLM
 

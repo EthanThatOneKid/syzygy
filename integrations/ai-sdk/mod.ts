@@ -35,3 +35,5 @@ export type {
   RoutedCall,
   ToolParser,
 } from "./router.ts";
+export { normalizeWord, pickEnums } from "./matching.ts";
+export type { EnumPick } from "./matching.ts";
