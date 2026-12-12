@@ -24,6 +24,12 @@ import {
   parseSynthSpec,
   tokenize,
 } from "../../mod.ts";
+import {
+  normalizedKeywords,
+  normalizeWord,
+  pickEnums,
+  toolAliases,
+} from "./matching.ts";
 
 /** A filled argument and where it came from in the request. */
 export type ArgumentSpan = {
@@ -109,7 +115,7 @@ export function routeToolCall(
   if (best) return best;
 
   // 2. Schema: most shared keywords first; all required arguments filled.
-  const requestWords = keywords(request);
+  const requestWords = normalizedKeywords(request);
   const scored = candidates
     .filter((tool) => !parsers[tool.name])
     .map((tool) => ({
@@ -163,6 +169,9 @@ function fillFromSchema(
     return null;
   };
 
+  // Enum values are picked together, so cue words can tell "from" from "to".
+  const enumPicks = pickEnums(request, properties, toolAliases(tool));
+
   // Typed values first (they are unambiguous), free text last.
   const freeText: [string, JSONSchema7][] = [];
   for (const [name, prop] of properties) {
@@ -171,22 +180,8 @@ function fillFromSchema(
     // any stray number would otherwise land in, say, an optional limit.
     if (!required.has(name) && !Array.isArray(prop.enum)) continue;
     if (Array.isArray(prop.enum)) {
-      const values = (prop.enum as unknown[]).filter(
-        (v): v is string | number =>
-          typeof v === "string" || typeof v === "number",
-      );
-      const pattern = new RegExp(
-        `\\b(${values.map((v: string | number) => escape(String(v))).join("|")})\\b`,
-        "gi",
-      );
-      const m = values.length ? firstFree(pattern) : null;
-      if (m) {
-        const value = values.find(
-          (v: string | number) =>
-            String(v).toLowerCase() === m[0].toLowerCase(),
-        )!;
-        take(name, m.index!, m.index! + m[0].length, value);
-      }
+      const pick = enumPicks.get(name);
+      if (pick) take(name, pick.start, pick.end, pick.value);
     } else if (type === "number" || type === "integer") {
       const m = firstFree(
         type === "integer" ? /-?\b\d+\b(?!\.\d)/g : /-?\d+(?:\.\d+)?/g,
@@ -291,8 +286,17 @@ function coveredSpan(
       const values = tokens.slice(i, j + 1).map((t) => t.value);
       if (!engine.stores.some((store) => store.count(values) > 0)) break;
       const span: [number, number] = [tokens[i].start, tokens[j].end];
-      if (free(...span) && (!best || span[1] - span[0] > best[1] - best[0]))
+      // A search prompt needs a real word; "1]" occurs in code but says nothing.
+      const hasWord = values.some(
+        (v) => /[a-z]/.test(v) && keywords(v).size > 0,
+      );
+      if (
+        hasWord &&
+        free(...span) &&
+        (!best || span[1] - span[0] > best[1] - best[0])
+      ) {
         best = span;
+      }
     }
   }
   return best;
@@ -310,7 +314,7 @@ function leftoverRun(
   let i = 0;
   while (i < tokens.length) {
     if (
-      vocabulary.has(tokens[i].value) ||
+      vocabulary.has(normalizeWord(tokens[i].value)) ||
       !free(tokens[i].start, tokens[i].end)
     ) {
       i++;
@@ -319,7 +323,7 @@ function leftoverRun(
     let j = i;
     while (
       j + 1 < tokens.length &&
-      !vocabulary.has(tokens[j + 1].value) &&
+      !vocabulary.has(normalizeWord(tokens[j + 1].value)) &&
       free(tokens[j + 1].start, tokens[j + 1].end)
     ) {
       j++;
@@ -351,7 +355,9 @@ export function toolVocabulary(tool: LanguageModelV4FunctionTool): Set<string> {
     for (const value of Object.values(example.input))
       if (typeof value === "string") parts.push(value);
   }
-  return keywords(parts.join(" "));
+  for (const [alias, value] of Object.entries(toolAliases(tool)))
+    parts.push(alias, value);
+  return normalizedKeywords(parts.join(" "));
 }
 
 function splitIdentifier(name: string): string {
@@ -367,8 +373,4 @@ function shared(a: Set<string>, b: Set<string>): number {
   let n = 0;
   for (const word of a) if (b.has(word)) n++;
   return n;
-}
-
-function escape(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
