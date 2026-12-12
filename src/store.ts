@@ -106,6 +106,17 @@ export class Store {
     return Array.from(this.#suffixArray.subarray(lo, hi));
   }
 
+  /**
+   * The document and token index at a global position (as `occurrences`
+   * returns), or null at a separator between documents.
+   */
+  locate(position: number): { document: string; token: number } | null {
+    const docIndex = this.#docOf[position];
+    if (docIndex === undefined || docIndex < 0) return null;
+    const doc = this.#docs[docIndex];
+    return { document: doc.id, token: position - doc.offset };
+  }
+
   /** Number of occurrences of `pattern`, without materializing them. */
   count(pattern: string[]): number {
     const [lo, hi] = this.#patternRange(pattern);

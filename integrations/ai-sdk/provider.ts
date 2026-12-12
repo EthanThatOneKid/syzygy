@@ -37,7 +37,7 @@ import {
   canonicalJson,
   DEFAULT_ANSWER_STRATEGIES,
 } from "./answers.ts";
-import { routeToolCall, type ToolParser } from "./router.ts";
+import { type RouteStage, routeToolCall, type ToolParser } from "./router.ts";
 
 export type SyzygyProviderSettings = {
   engine: Engine;
@@ -53,6 +53,8 @@ export type SyzygyProviderSettings = {
   answerTemplates?: Record<string, string>;
   /** How to answer from a result; default DEFAULT_ANSWER_STRATEGIES. */
   answerStrategies?: AnswerStrategy[];
+  /** How to choose a tool; default DEFAULT_ROUTE_STAGES (parsers, examples, schema). */
+  routeStages?: RouteStage[];
 };
 
 export type SyzygyProvider = {
@@ -283,6 +285,7 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
       const routed = routeToolCall(request, tools, {
         engine: this.#settings.engine,
         toolParsers: this.#settings.toolParsers,
+        routeStages: this.#settings.routeStages,
         onlyTool: choice.type === "tool" ? choice.toolName : undefined,
       });
       if (routed) {
@@ -302,6 +305,7 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
               method: routed.method,
               score: routed.score,
               arguments: routed.arguments,
+              ...(routed.example ? { example: routed.example } : {}),
             },
           },
           warnings,

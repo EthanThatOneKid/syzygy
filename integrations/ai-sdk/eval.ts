@@ -66,7 +66,18 @@ const UNIT_ALIASES = {
   lbs: "pounds",
 };
 
-function convertUnitsTool(aliases?: Record<string, string>) {
+/** Standard ways to ask for a conversion (#12), written for the tool, not from the sets. */
+const UNIT_EXAMPLES = [
+  "convert {amount} {from} to {to}",
+  "how many {to} in {amount} {from}",
+  "how many {to} are in {amount} {from}",
+  "what is {amount} {from} in {to}",
+];
+
+function convertUnitsTool(
+  aliases?: Record<string, string>,
+  examples?: string[],
+) {
   return tool({
     description: "Convert an amount between units of length or mass.",
     inputSchema: jsonSchema<{ amount: number; from: string; to: string }>({
@@ -78,7 +89,12 @@ function convertUnitsTool(aliases?: Record<string, string>) {
       },
       required: ["amount", "from", "to"],
     }),
-    providerOptions: aliases ? { syzygy: { aliases } } : undefined,
+    providerOptions: {
+      syzygy: {
+        ...(aliases ? { aliases } : {}),
+        ...(examples ? { examples } : {}),
+      },
+    },
     execute: () => "ok",
   });
 }
@@ -88,6 +104,10 @@ const CONFIGS = {
   "schema + aliases": {
     ...syzygyTools(engine),
     convertUnits: convertUnitsTool(UNIT_ALIASES),
+  },
+  "schema + aliases + examples": {
+    ...syzygyTools(engine),
+    convertUnits: convertUnitsTool(UNIT_ALIASES, UNIT_EXAMPLES),
   },
 };
 const model = createSyzygy({ engine })();

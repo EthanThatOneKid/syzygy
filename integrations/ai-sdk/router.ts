@@ -24,6 +24,7 @@ import {
   pickEnums,
   toolAliases,
 } from "./matching.ts";
+import { ExampleIndex, toolExamples } from "./examples.ts";
 import { readerParser } from "./rewrite.ts";
 import { MATH_READER, SYNTH_READER } from "./rules.ts";
 
@@ -45,8 +46,10 @@ export type ToolParser = (request: string) => ParsedCall | null;
 
 export type RoutedCall = ParsedCall & {
   toolName: string;
-  method: "parser" | "schema" | "coverage";
+  method: "parser" | "example" | "schema" | "coverage";
   score: number;
+  /** For method "example": the example request the choice cites. */
+  example?: { id: string; text: string; start: number; end: number };
 };
 
 export type RouteOptions = {
@@ -54,6 +57,21 @@ export type RouteOptions = {
   /** Restrict the choice to one tool (toolChoice { type: "tool" }). */
   onlyTool?: string;
   engine: Engine;
+  /** The routing stages, in order; default DEFAULT_ROUTE_STAGES. */
+  routeStages?: RouteStage[];
+};
+
+/**
+ * One way of choosing a tool. Stages run in order and the first call wins, so
+ * a stage only sees requests the stages before it passed on.
+ */
+export type RouteStage = {
+  name: string;
+  route: (
+    request: string,
+    tools: LanguageModelV4FunctionTool[],
+    options: RouteOptions,
+  ) => RoutedCall | null;
 };
 
 /** Parsers for syzygy's own tools (integrations/ai-sdk/tools.ts). */
@@ -61,6 +79,119 @@ export const BUILT_IN_PARSERS: Record<string, ToolParser> = {
   exactMath: readerParser("expression", MATH_READER),
   synthesizeFunction: readerParser("examples", SYNTH_READER),
 };
+
+/** Parsers: a tool with a parser runs it. The longest parse wins. */
+export const parserStage: RouteStage = {
+  name: "parsers",
+  route: (request, tools, options) => {
+    const parsers = { ...BUILT_IN_PARSERS, ...options.toolParsers };
+    let best: RoutedCall | null = null;
+    for (const tool of tools) {
+      const parsed = parsers[tool.name]?.(request);
+      if (!parsed) continue;
+      const length = parsed.arguments.reduce(
+        (sum, a) => sum + a.end - a.start,
+        0,
+      );
+      if (!best || length > best.score)
+        best = {
+          toolName: tool.name,
+          method: "parser",
+          score: length,
+          ...parsed,
+        };
+    }
+    return best;
+  },
+};
+
+const exampleIndexes = new Map<string, ExampleIndex>();
+
+/** The example index for these tools, cached by their examples. */
+function exampleIndex(tools: LanguageModelV4FunctionTool[]): ExampleIndex {
+  const key = JSON.stringify(tools.map((t) => [t.name, toolExamples(t)]));
+  let index = exampleIndexes.get(key);
+  if (!index) {
+    if (exampleIndexes.size >= 32)
+      exampleIndexes.delete(exampleIndexes.keys().next().value!);
+    index = new ExampleIndex(tools);
+    exampleIndexes.set(key, index);
+  }
+  return index;
+}
+
+/**
+ * Examples (#12): the example sharing the longest run of words with the
+ * request wins, if the request text under its blanks fills the tool's
+ * required arguments. Tools without examples are left to the next stage.
+ */
+export const exampleStage: RouteStage = {
+  name: "examples",
+  route: (request, tools, options) => {
+    const withExamples = tools.filter((t) => toolExamples(t).length > 0);
+    if (withExamples.length === 0) return null;
+    for (const match of exampleIndex(withExamples).matches(request)) {
+      const tool = withExamples.find((t) => t.name === match.example.tool)!;
+      const filled = fillFromSchema(
+        request,
+        tool,
+        options.engine,
+        match.regions,
+      );
+      if (!filled) continue;
+      return {
+        toolName: tool.name,
+        method: "example",
+        score: match.length,
+        ...filled.call,
+        example: {
+          id: match.example.id,
+          text: match.example.text,
+          start: match.start,
+          end: match.end,
+        },
+      };
+    }
+    return null;
+  },
+};
+
+/**
+ * Schema: tools without parsers, scored by the keywords they share with the
+ * request; the best one whose required arguments all fill wins.
+ */
+export const schemaStage: RouteStage = {
+  name: "schema",
+  route: (request, tools, options) => {
+    const parsers = { ...BUILT_IN_PARSERS, ...options.toolParsers };
+    const requestWords = normalizedKeywords(request);
+    const scored = tools
+      .filter((tool) => !parsers[tool.name])
+      .map((tool) => ({
+        tool,
+        score: shared(requestWords, toolVocabulary(tool)),
+      }))
+      .filter(({ score }) => score > 0 || options.onlyTool)
+      .sort((a, b) => b.score - a.score);
+    for (const { tool, score } of scored) {
+      const filled = fillFromSchema(request, tool, options.engine);
+      if (filled)
+        return {
+          toolName: tool.name,
+          method: filled.method,
+          score,
+          ...filled.call,
+        };
+    }
+    return null;
+  },
+};
+
+export const DEFAULT_ROUTE_STAGES: RouteStage[] = [
+  parserStage,
+  exampleStage,
+  schemaStage,
+];
 
 export function routeToolCall(
   request: string,
@@ -70,57 +201,24 @@ export function routeToolCall(
   const candidates = options.onlyTool
     ? tools.filter((t) => t.name === options.onlyTool)
     : tools;
-  const parsers = { ...BUILT_IN_PARSERS, ...options.toolParsers };
-
-  // 1. Parsers: the longest parse wins.
-  let best: RoutedCall | null = null;
-  for (const tool of candidates) {
-    const parse = parsers[tool.name];
-    const parsed = parse?.(request);
-    if (!parsed) continue;
-    const length = parsed.arguments.reduce(
-      (sum, a) => sum + a.end - a.start,
-      0,
-    );
-    if (!best || length > best.score) {
-      best = {
-        toolName: tool.name,
-        method: "parser",
-        score: length,
-        ...parsed,
-      };
-    }
-  }
-  if (best) return best;
-
-  // 2. Schema: most shared keywords first; all required arguments filled.
-  const requestWords = normalizedKeywords(request);
-  const scored = candidates
-    .filter((tool) => !parsers[tool.name])
-    .map((tool) => ({
-      tool,
-      score: shared(requestWords, toolVocabulary(tool)),
-    }))
-    .filter(({ score }) => score > 0 || options.onlyTool)
-    .sort((a, b) => b.score - a.score);
-  for (const { tool, score } of scored) {
-    const filled = fillFromSchema(request, tool, options.engine);
-    if (filled)
-      return {
-        toolName: tool.name,
-        method: filled.method,
-        score,
-        ...filled.call,
-      };
+  for (const stage of options.routeStages ?? DEFAULT_ROUTE_STAGES) {
+    const routed = stage.route(request, candidates, options);
+    if (routed) return routed;
   }
   return null;
 }
 
 /** Fill a tool's input from its JSON schema, by type. */
-function fillFromSchema(
+export function fillFromSchema(
   request: string,
   tool: LanguageModelV4FunctionTool,
   engine: Engine,
+  /**
+   * Where each argument must be found, by name: [start, end) of the request.
+   * An argument with a region is searched only there, and free text takes the
+   * region itself. Others are searched in the whole request, as before.
+   */
+  regions: Map<string, [number, number]> = new Map(),
 ): { call: ParsedCall; method: RoutedCall["method"] } | null {
   const schema = tool.inputSchema as JSONSchema7;
   const properties = Object.entries(schema.properties ?? {}) as [
@@ -140,16 +238,50 @@ function fillFromSchema(
   };
   const free = (start: number, end: number) =>
     used.every(([s, e]) => end <= s || start >= e);
+  let region: [number, number] | undefined;
+  const inRegion = (start: number, end: number) =>
+    !region || (start >= region[0] && end <= region[1]);
   const firstFree = (pattern: RegExp) => {
     for (const m of request.matchAll(pattern)) {
       const start = m.index!;
-      if (free(start, start + m[0].length)) return m;
+      if (
+        free(start, start + m[0].length) &&
+        inRegion(start, start + m[0].length)
+      )
+        return m;
     }
     return null;
   };
 
   // Enum values are picked together, so cue words can tell "from" from "to".
-  const enumPicks = pickEnums(request, properties, toolAliases(tool));
+  // Properties that share a region are picked together inside it.
+  const aliases = toolAliases(tool);
+  const enumPicks = pickEnums(
+    request,
+    properties.filter(([name]) => !regions.has(name)),
+    aliases,
+  );
+  const byRegion = new Map<string, [string, JSONSchema7][]>();
+  for (const [name, prop] of properties) {
+    const r = regions.get(name);
+    if (!r) continue;
+    const key = r.join(":");
+    byRegion.set(key, [...(byRegion.get(key) ?? []), [name, prop]]);
+  }
+  for (const [key, group] of byRegion) {
+    const [start, end] = key.split(":").map(Number);
+    for (const [name, pick] of pickEnums(
+      request.slice(start, end),
+      group,
+      aliases,
+    )) {
+      enumPicks.set(name, {
+        ...pick,
+        start: pick.start + start,
+        end: pick.end + start,
+      });
+    }
+  }
 
   // Typed values first (they are unambiguous), free text last.
   const freeText: [string, JSONSchema7][] = [];
@@ -160,7 +292,11 @@ function fillFromSchema(
       : prop.type;
     // An optional argument is filled only from strong evidence (an enum value);
     // any stray number would otherwise land in, say, an optional limit.
-    if (!required.has(name) && !Array.isArray(prop.enum)) continue;
+    // An optional argument with a region of its own is filled: the example
+    // says where it is.
+    if (!required.has(name) && !Array.isArray(prop.enum) && !regions.has(name))
+      continue;
+    region = regions.get(name);
     if (Array.isArray(prop.enum)) {
       const pick = enumPicks.get(name);
       if (pick) take(name, pick.start, pick.end, pick.value);
@@ -194,7 +330,12 @@ function fillFromSchema(
         take(name, m.index!, m.index! + m[0].length, numbers);
     } else if (type === "string" && prop.pattern) {
       const re = new RegExp(`^(?:${prop.pattern})$`);
-      const span = longestSpan(request, name, (text) => re.test(text), free);
+      const span = longestSpan(
+        request,
+        name,
+        (text) => re.test(text),
+        (s, e) => free(s, e) && inRegion(s, e),
+      );
       if (span)
         take(
           name,
@@ -211,7 +352,37 @@ function fillFromSchema(
   // isn't the tool's own vocabulary. syzygy's own searchCorpus takes the
   // longest span the corpus covers instead.
   const vocabulary = toolVocabulary(tool);
+  region = undefined;
   for (const [name] of freeText) {
+    const own = regions.get(name);
+    if (own && tool.name === "searchCorpus") {
+      // syzygy's own search still takes only text the corpus covers.
+      const covered = coveredSpan(
+        request,
+        engine,
+        (s, e) => free(s, e) && s >= own[0] && e <= own[1],
+      );
+      if (covered) {
+        method = "coverage";
+        take(
+          name,
+          covered[0],
+          covered[1],
+          request.slice(covered[0], covered[1]),
+        );
+      }
+      continue;
+    }
+    if (own) {
+      // The text under the example's blank, trimmed of spaces and end punctuation.
+      const text = request.slice(own[0], own[1]);
+      const lead = text.length - text.trimStart().length;
+      const trimmed = text.trim().replace(/[\s.,!?;:]+$/, "");
+      const start = own[0] + lead;
+      if (trimmed && free(start, start + trimmed.length))
+        take(name, start, start + trimmed.length, trimmed);
+      continue;
+    }
     if (!required.has(name)) continue;
     // A single quote opens only after a non-word character, so the
     // apostrophes in "Bob's" and "don't" are not quotes.

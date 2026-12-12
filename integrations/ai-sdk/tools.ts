@@ -107,6 +107,19 @@ function baseTools(engine: Engine, options: SyzygyToolsOptions) {
   const maxTokensLimit = options.maxTokens ?? 80;
 
   const searchCorpus = tool({
+    // Example requests for syzygy's own router (#12); other models ignore them.
+    providerOptions: {
+      syzygy: {
+        examples: [
+          "tell me about {prompt}",
+          "what does the corpus say about {prompt}",
+          "what do my notes say about {prompt}",
+          "search my notes for {prompt}",
+          "search for {prompt}",
+          "look up {prompt}",
+        ],
+      },
+    },
     description:
       "Continue a phrase using only text copied from the user's corpus, with the source of every span. " +
       "Pass wording likely to appear in the corpus itself, not a question. " +

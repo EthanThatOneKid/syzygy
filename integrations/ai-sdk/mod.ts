@@ -28,11 +28,20 @@ export type {
 } from "./tools.ts";
 export { createSyzygy, SyzygyLanguageModel } from "./provider.ts";
 export type { SyzygyProvider, SyzygyProviderSettings } from "./provider.ts";
-export { BUILT_IN_PARSERS, routeToolCall } from "./router.ts";
+export {
+  BUILT_IN_PARSERS,
+  DEFAULT_ROUTE_STAGES,
+  exampleStage,
+  fillFromSchema,
+  parserStage,
+  routeToolCall,
+  schemaStage,
+} from "./router.ts";
 export type {
   ArgumentSpan,
   ParsedCall,
   RoutedCall,
+  RouteStage,
   ToolParser,
 } from "./router.ts";
 export { normalizeWord, pickEnums } from "./matching.ts";
@@ -86,3 +95,5 @@ export type {
   AnswerStrategy,
   CanonicalJson,
 } from "./answers.ts";
+export { BLANK, ExampleIndex, parseExample, toolExamples } from "./examples.ts";
+export type { ExampleMatch, ExamplePart, RequestExample } from "./examples.ts";
