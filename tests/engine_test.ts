@@ -128,3 +128,42 @@ test("HTTP handler serves health and generate", async () => {
   const missing = await handler(new Request("http://localhost/nope"));
   assertEquals(missing.status, 404);
 });
+
+test("output is the source's own text: numbers and decimals stay exact", () => {
+  const engine = Engine.fromDocuments([
+    {
+      id: "m.md",
+      text: "The ratio works out to 29/21 and the distance to 8.04672 km in the end.",
+    },
+  ]);
+  const result = engine.generate("The ratio works out", { maxTokens: 20 });
+  assert(result.text.includes("29/21"), result.text);
+  assert(result.text.includes("8.04672"), result.text);
+  assert(
+    !result.text.includes("29 / 21") && !result.text.includes("8. 04672"),
+    result.text,
+  );
+});
+
+test("a quote across a line break is emitted with the whitespace collapsed", () => {
+  const text =
+    "The tide comes in over the wet sand and fills the footprints one by one. The\n" +
+    "tide comes in over the dark rocks and lifts the boats in the harbor.";
+  const engine = Engine.fromDocuments([{ id: "t.md", text }]);
+  const result = engine.generate("the wet sand and fills", { maxTokens: 40 });
+  assert(!result.text.includes("\n"), JSON.stringify(result.text));
+  let cursor = 0;
+  for (const span of result.spans) {
+    // Each span's text is its quote with whitespace collapsed...
+    assertEquals(span.text, span.quote.replace(/\s+/g, " ").trim());
+    assertEquals(text.slice(span.source.start, span.source.end), span.quote);
+    // ...and appears verbatim, in order, in the output.
+    const at = result.text.indexOf(span.text, cursor);
+    assert(at >= 0, `span ${JSON.stringify(span.text)} not found in output`);
+    cursor = at + span.text.length;
+  }
+  assert(
+    result.spans.some((s) => s.quote.includes("\n")),
+    "test needs a quote that spans a line break",
+  );
+});

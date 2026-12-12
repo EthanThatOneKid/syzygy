@@ -133,6 +133,7 @@ export class Engine {
     const emittedSpanKeys = new Set<string>();
     const spans: EmittedSpan[] = [];
     let stopReason: StopReason = "max-tokens";
+    let text = "";
 
     while (emittedValues.length < maxTokens) {
       const candidates = this.#candidates(
@@ -171,8 +172,20 @@ export class Engine {
         temperature > 0 ? sample(scored, temperature, random) : scored[0];
       const { candidate, heads, score } = chosen;
 
+      // Output is the source's own text, whitespace collapsed: exact
+      // characters ("29/21", "8.04672"), and a citation's output slice is
+      // its quote up to whitespace.
+      const spanText = collapseWhitespace(candidate.quote);
+      if (text !== "")
+        text += separator(
+          spans[spans.length - 1],
+          candidate,
+          stores,
+          emittedTexts,
+        );
+      text += spanText;
       spans.push({
-        text: detokenize(candidate.texts),
+        text: spanText,
         quote: candidate.quote,
         source: candidate.source,
         matchLength: candidate.matchLength,
@@ -195,7 +208,7 @@ export class Engine {
     }
 
     return {
-      text: detokenize(emittedTexts),
+      text,
       spans,
       stopReason,
       refused: spans.length === 0,
@@ -308,4 +321,32 @@ export function mulberry32(seed: number): () => number {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+/** A source quote as emitted: each run of whitespace becomes one space. */
+export function collapseWhitespace(quote: string): string {
+  return quote.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * What goes between two emitted spans. When the second span continues the
+ * first in the same document, it is the source's own separator, collapsed:
+ * "8." followed by "04672" stays "8.04672". Otherwise the usual spacing rule
+ * applies at the boundary tokens.
+ */
+function separator(
+  previous: EmittedSpan,
+  next: CandidateSpan,
+  stores: Store[],
+  emittedTexts: string[],
+): string {
+  const a = previous.source;
+  const b = next.source;
+  if (a.store === b.store && a.document === b.document && a.end <= b.start) {
+    const doc = stores.find((s) => s.name === a.store)?.document(a.document);
+    const gap = doc?.text.slice(a.end, b.start);
+    if (gap !== undefined && /^\s*$/.test(gap)) return gap === "" ? "" : " ";
+  }
+  const boundary = [emittedTexts[emittedTexts.length - 1], next.texts[0]];
+  return detokenize(boundary) === boundary.join("") ? "" : " ";
 }

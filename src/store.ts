@@ -59,10 +59,17 @@ export class Store {
   #vocab = new Map<string, number>();
   /** Global token index -> document index, or -1 for a separator. */
   #docOf: Int32Array;
+  #byId = new Map<string, SourceDocument>();
+
+  /** The document with this id, if the store has it. */
+  document(id: string): SourceDocument | undefined {
+    return this.#byId.get(id);
+  }
 
   constructor(name: string, documents: SourceDocument[]) {
     this.name = name;
     this.documents = documents;
+    for (const doc of documents) this.#byId.set(doc.id, doc);
 
     const ids: number[] = [];
     const docOf: number[] = [];
