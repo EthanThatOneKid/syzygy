@@ -10,7 +10,7 @@ A syzygy is the alignment of three bodies. Here the three are **context, corpus,
 and execution**: what you asked, what the text actually says, and what can be
 verified by running it.
 
-> Status: experimental, v0.2 (Bun; v0.1 was Deno). The core engine, CLI, HTTP API, and the math,
+> Status: experimental, v0.3 (Bun; v0.1 was Deno). The core engine, CLI, HTTP API, and the math,
 > synthesis, and code lanes work and are tested. Corpus scale is currently "fits
 > comfortably in memory"; see the roadmap.
 

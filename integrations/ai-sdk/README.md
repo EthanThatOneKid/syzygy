@@ -76,23 +76,27 @@ provider-defined tools and file parts return `unsupported` warnings.
 
 ### How well it calls tools
 
-`bun run eval` runs the 50 requests from
+`bun run eval` runs two sets of 50 requests from
 [`experiments/tool-router`](../../experiments/tool-router) through
 `generateText`. Syzygy's own tools come from `syzygyTools`, and `convertUnits`
-is an ordinary developer tool with an enum of unit names:
+is an ordinary developer tool with an enum of unit names.
 
-|                          | Exact wording | Reworded    | All in scope |
-| ------------------------ | ------------- | ----------- | ------------ |
-| Right tool               | 16/20 (80%)   | 6/24 (25%)  | 22/44 (50%)  |
-| Right tool and arguments | 15/20 (75%)   | 2/24 (8%)   | 17/44 (39%)  |
-| No call                  | 4/20 (20%)    | 18/24 (75%) | 22/44 (50%)  |
+- **original:** the set from #3. #6 was tuned while looking at it, so it
+  flatters the router.
+- **holdout** (#7): written before any later router change and never tuned
+  against. Treat this one as the real score.
 
-All 6 out-of-scope requests got no call. Most misses are a request that
-doesn't use the schema's words. The enum lists `kilometers`, so "km", "cm" and
-"kg" don't match, and "how many feet are in 3 meters" fills the units in the
-wrong order. To fix cases like these, put the spellings users type in your
-enum, or pass a `toolParser`. As in the experiment, reworded requests usually
-get no call rather than a wrong one.
+| Right tool and arguments | Exact wording | Reworded  | Out of scope, no call |
+| ------------------------ | ------------- | --------- | --------------------- |
+| original                 | 15/20 (75%)   | 2/24 (8%) | 6/6                   |
+| holdout                  | 18/20 (90%)   | 1/24 (4%) | 6/6                   |
+
+Most misses are a request that doesn't use the schema's words. The enum lists
+`kilometers`, so "km" and "kg" don't match, and "how many feet are in 3
+meters" fills the units in the wrong order. To fix cases like these, put the
+spellings users type in your enum, or pass a `toolParser`. Reworded requests
+usually get no call rather than a wrong one. Planned improvements are tracked
+in [#14](https://github.com/EthanThatOneKid/syzygy/issues/14).
 
 ## Syzygy as tools for an LLM
 

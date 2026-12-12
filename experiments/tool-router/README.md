@@ -109,5 +109,5 @@ tool: it either got the tool right or refused.
   arithmetic words ("add", "and", "from", "half") next to it. That would turn
   the three confidently wrong math answers into refusals.
 
-Also seen: `detokenize` puts spaces inside numbers ("29 / 21", "8. 04672").
-That is an existing tokenizer bug, not part of this experiment.
+Also seen: output put spaces inside numbers ("29 / 21", "8. 04672"). Fixed in
+v0.3.0 (#8): output is now built from the source quotes.

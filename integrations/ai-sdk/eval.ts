@@ -1,23 +1,30 @@
 /**
- * The 50-request test set from experiments/tool-router, run through the
+ * The tool-calling test sets from experiments/tool-router, run through the
  * syzygy model with generateText. Syzygy's own tools (exactMath,
  * synthesizeFunction, searchCorpus) come from syzygyTools; convertUnits is
  * an ordinary developer tool with an enum schema.
  *
- *   bun run eval.ts [--verbose]
+ *   bun run eval.ts [--set original|holdout] [--verbose]
+ *
+ * "original" is the set from #3, which #6 was tuned on; "holdout" (#7) is
+ * never tuned against. Both run by default.
  */
 import { generateText, isStepCount, jsonSchema, tool } from "ai";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, evaluateMath, parseSynthSpec } from "../../mod.ts";
 import {
-  CASES,
   type Case,
+  CASES,
   type Wording,
 } from "../../experiments/tool-router/cases.ts";
+import { HOLDOUT } from "../../experiments/tool-router/holdout.ts";
 import { createSyzygy, syzygyTools } from "./mod.ts";
 
 const verbose = process.argv.includes("--verbose");
+const setArg = process.argv[process.argv.indexOf("--set") + 1];
+const SETS: Record<string, Case[]> = { original: CASES, holdout: HOLDOUT };
+const selected = process.argv.includes("--set") ? [setArg] : Object.keys(SETS);
 const corpus = "../../examples/corpus";
 const engine = Engine.fromDocuments(
   await Promise.all(
@@ -88,46 +95,58 @@ function argsRight(c: Case, input: Record<string, unknown>): boolean {
 }
 
 type Row = { wording: Wording; tool: boolean; args: boolean; refused: boolean };
-const rows: Row[] = [];
-for (const c of CASES) {
-  const result = await generateText({
-    model,
-    tools,
-    stopWhen: isStepCount(1),
-    prompt: c.request,
-  });
-  const call = result.steps[0].toolCalls[0];
-  const toolRight = (call?.toolName ?? null) === c.expected.tool;
-  const args =
-    !!call && toolRight && argsRight(c, call.input as Record<string, unknown>);
-  rows.push({ wording: c.wording, tool: toolRight, args, refused: !call });
-  if (verbose || !toolRight || (call && !args)) {
-    const mark = toolRight ? (call && !args ? "args✗" : "ok") : "tool✗";
-    console.log(
-      `${mark.padEnd(5)} [${c.wording}] ${JSON.stringify(c.request)} → ` +
-        (call ? `${call.toolName} ${JSON.stringify(call.input)}` : "no call"),
-    );
+
+async function runSet(name: string, cases: Case[]): Promise<void> {
+  console.log(`\n## ${name} (${cases.length} requests)\n`);
+  const rows: Row[] = [];
+  for (const c of cases) {
+    const result = await generateText({
+      model,
+      tools,
+      stopWhen: isStepCount(1),
+      prompt: c.request,
+    });
+    const call = result.steps[0].toolCalls[0];
+    const toolRight = (call?.toolName ?? null) === c.expected.tool;
+    const args =
+      !!call &&
+      toolRight &&
+      argsRight(c, call.input as Record<string, unknown>);
+    rows.push({ wording: c.wording, tool: toolRight, args, refused: !call });
+    if (verbose || !toolRight || (call && !args)) {
+      const mark = toolRight ? (call && !args ? "args✗" : "ok") : "tool✗";
+      console.log(
+        `${mark.padEnd(5)} [${c.wording}] ${JSON.stringify(c.request)} → ` +
+          (call ? `${call.toolName} ${JSON.stringify(call.input)}` : "no call"),
+      );
+    }
   }
+
+  const pct = (n: number, d: number) =>
+    `${n}/${d} (${d ? Math.round((100 * n) / d) : 0}%)`;
+  const of = (w: Wording) => rows.filter((r) => r.wording === w);
+  const inScope = rows.filter((r) => r.wording !== "out-of-scope");
+  console.log(
+    "\n| | Exact wording | Reworded | All in scope |\n| --- | --- | --- | --- |",
+  );
+  for (const [label, ok] of [
+    ["Right tool", (r: Row) => r.tool],
+    ["Right tool and arguments", (r: Row) => r.args],
+    ["No call (in scope)", (r: Row) => r.refused],
+  ] as const) {
+    const cells = [of("exact"), of("reworded"), inScope].map((set) =>
+      pct(set.filter(ok).length, set.length),
+    );
+    console.log(`| ${label} | ${cells.join(" | ")} |`);
+  }
+  const oos = of("out-of-scope");
+  console.log(
+    `\nOut of scope with no call: ${pct(oos.filter((r) => r.refused).length, oos.length)}`,
+  );
 }
 
-const pct = (n: number, d: number) =>
-  `${n}/${d} (${d ? Math.round((100 * n) / d) : 0}%)`;
-const of = (w: Wording) => rows.filter((r) => r.wording === w);
-const inScope = rows.filter((r) => r.wording !== "out-of-scope");
-console.log(
-  "\n| | Exact wording | Reworded | All in scope |\n| --- | --- | --- | --- |",
-);
-for (const [label, ok] of [
-  ["Right tool", (r: Row) => r.tool],
-  ["Right tool and arguments", (r: Row) => r.args],
-  ["No call (in scope)", (r: Row) => r.refused],
-] as const) {
-  const cells = [of("exact"), of("reworded"), inScope].map((set) =>
-    pct(set.filter(ok).length, set.length),
-  );
-  console.log(`| ${label} | ${cells.join(" | ")} |`);
+for (const name of selected) {
+  if (!SETS[name])
+    throw new Error(`unknown set "${name}"; use original or holdout`);
+  await runSet(name, SETS[name]);
 }
-const oos = of("out-of-scope");
-console.log(
-  `\nOut of scope with no call: ${pct(oos.filter((r) => r.refused).length, oos.length)}`,
-);
