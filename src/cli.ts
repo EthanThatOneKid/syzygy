@@ -6,6 +6,7 @@ import {
   extractCodeCandidates,
   parseSynthSpec,
   type SourceDocument,
+  Store,
   synthesize,
   verifyCode,
 } from "../mod.ts";
@@ -15,6 +16,8 @@ const HELP = `syzygy — a zero-weights language engine
 
 Usage:
   bun run start --prompt "The tide comes in" [--corpus DIR]
+  bun run start --corpus DIR --save-index corpus.syz
+  bun run start --index corpus.syz --prompt "The tide comes in"
   bun run start --math "2/3 + 5/7"
   bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
   bun run code --code "palindrome" --test "isPalindrome('racecar') => true"
@@ -23,6 +26,8 @@ Usage:
 Generate options:
   --corpus DIR       Directory of .md/.txt/.ts/.js/.py documents
                      (default: examples/corpus)
+  --save-index FILE  Save the corpus index to FILE (then run as usual)
+  --index FILE       Load a saved index instead of reading --corpus
   --prompt TEXT      Prompt to continue from the corpus
   --context FILE     Extra document indexed as the copy-boosted context store
   --max-tokens N     Maximum tokens to emit (default 80)
@@ -41,7 +46,9 @@ prompt, no program fit the examples, or no code candidate passed.
 `;
 
 interface Args {
-  corpus: string;
+  corpus?: string;
+  index?: string;
+  saveIndex?: string;
   prompt?: string;
   context?: string;
   maxTokens?: number;
@@ -59,7 +66,6 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
-    corpus: "examples/corpus",
     json: false,
     tests: [],
     serve: false,
@@ -76,6 +82,12 @@ function parseArgs(argv: string[]): Args {
     switch (flag) {
       case "--corpus":
         args.corpus = value();
+        break;
+      case "--index":
+        args.index = value();
+        break;
+      case "--save-index":
+        args.saveIndex = value();
         break;
       case "--prompt":
         args.prompt = value();
@@ -198,8 +210,24 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  const documents = await loadCorpus(args.corpus);
-  const engine = Engine.fromDocuments(documents);
+  if (args.index !== undefined && args.corpus !== undefined) {
+    throw new Error("use --index or --corpus, not both");
+  }
+  const store =
+    args.index !== undefined
+      ? await Store.load(args.index)
+      : new Store("corpus", await loadCorpus(args.corpus ?? "examples/corpus"));
+  const engine = new Engine([store]);
+  const documents = store.documents;
+  if (args.saveIndex !== undefined) {
+    await store.save(args.saveIndex);
+    console.error(
+      `saved ${store.tokenCount} tokens from ${documents.length} documents to ${args.saveIndex}`,
+    );
+    if (args.prompt === undefined && args.code === undefined && !args.serve) {
+      return 0;
+    }
+  }
 
   if (args.code !== undefined) {
     if (args.tests.length === 0) {

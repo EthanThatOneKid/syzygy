@@ -17,6 +17,13 @@ export interface Token {
   end: number;
 }
 
+/**
+ * Bump whenever tokenization changes (pattern, normalization, offsets), so a
+ * saved index built by the old tokenizer is rejected instead of giving
+ * wrong matches or offsets.
+ */
+export const TOKENIZER_VERSION = 1;
+
 const TOKEN_PATTERN = /[A-Za-z0-9_]+(?:'[A-Za-z]+)?|[^\sA-Za-z0-9_]/g;
 
 export function tokenize(text: string): Token[] {

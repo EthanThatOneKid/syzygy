@@ -1,5 +1,7 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { decodeIndex, encodeIndex, type StoreIndex } from "./index_file.ts";
 import { buildSuffixArray } from "./suffix_array.ts";
-import { type Token, tokenize } from "./tokenizer.ts";
+import { TOKENIZER_VERSION, tokenize } from "./tokenizer.ts";
 
 /** A document in a store. `id` is how provenance refers to it. */
 export interface SourceDocument {
@@ -32,14 +34,6 @@ export interface CandidateSpan {
   occurrences: number;
 }
 
-interface IndexedDocument {
-  id: string;
-  text: string;
-  tokens: Token[];
-  /** Global token index of this document's first token. */
-  offset: number;
-}
-
 const SEPARATOR = 0;
 const SENTENCE_END = new Set([".", "!", "?"]);
 
@@ -53,12 +47,18 @@ export class Store {
   readonly documents: SourceDocument[];
   readonly tokenCount: number;
 
-  #docs: IndexedDocument[] = [];
   #ids: Int32Array;
   #suffixArray: Int32Array;
+  /** Character offsets of each token in its document. */
+  #starts: Int32Array;
+  #ends: Int32Array;
+  /** Token id -> value, and value -> id. Id 0 is the separator. */
+  #values: string[];
   #vocab = new Map<string, number>();
   /** Global token index -> document index, or -1 for a separator. */
   #docOf: Int32Array;
+  /** Document index -> global token index of its first token. */
+  #docOffsets: Int32Array;
   #byId = new Map<string, SourceDocument>();
 
   /** The document with this id, if the store has it. */
@@ -66,38 +66,67 @@ export class Store {
     return this.#byId.get(id);
   }
 
-  constructor(name: string, documents: SourceDocument[]) {
+  /**
+   * Index `documents`. `index` is for `Store.load` and `Store.fromBytes`:
+   * arrays already built from exactly these documents.
+   */
+  constructor(name: string, documents: SourceDocument[], index?: StoreIndex) {
     this.name = name;
     this.documents = documents;
     for (const doc of documents) this.#byId.set(doc.id, doc);
 
-    const ids: number[] = [];
-    const docOf: number[] = [];
-    documents.forEach((doc, docIndex) => {
-      const tokens = tokenize(doc.text);
-      this.#docs.push({
-        id: doc.id,
-        text: doc.text,
-        tokens,
-        offset: ids.length,
-      });
-      for (const token of tokens) {
-        let id = this.#vocab.get(token.value);
-        if (id === undefined) {
-          id = this.#vocab.size + 1;
-          this.#vocab.set(token.value, id);
-        }
-        ids.push(id);
-        docOf.push(docIndex);
-      }
-      ids.push(SEPARATOR);
-      docOf.push(-1);
+    const built = index ?? buildIndex(documents);
+    this.#values = built.vocab;
+    this.#values.forEach((value, id) => {
+      if (id > 0) this.#vocab.set(value, id);
     });
+    this.#ids = built.ids;
+    this.#suffixArray = built.suffixArray;
+    this.#starts = built.starts;
+    this.#ends = built.ends;
+    this.#docOf = built.docOf;
+    this.#docOffsets = built.docOffsets;
+    this.tokenCount = this.#ids.length - documents.length;
+  }
 
-    this.#ids = Int32Array.from(ids);
-    this.#docOf = Int32Array.from(docOf);
-    this.#suffixArray = buildSuffixArray(this.#ids);
-    this.tokenCount = ids.length - documents.length;
+  /** The store as index-file bytes; see `src/index_file.ts`. */
+  toBytes(): Uint8Array {
+    return encodeIndex(
+      {
+        name: this.name,
+        documents: this.documents,
+        index: {
+          vocab: this.#values,
+          ids: this.#ids,
+          suffixArray: this.#suffixArray,
+          starts: this.#starts,
+          ends: this.#ends,
+          docOf: this.#docOf,
+          docOffsets: this.#docOffsets,
+        },
+      },
+      TOKENIZER_VERSION,
+    );
+  }
+
+  /**
+   * A store from `toBytes` output, without re-tokenizing or re-sorting.
+   * Throws if the bytes are truncated, corrupt, or from another format or
+   * tokenizer version.
+   */
+  static fromBytes(bytes: Uint8Array): Store {
+    const file = decodeIndex(bytes, TOKENIZER_VERSION);
+    return new Store(file.name, file.documents, file.index);
+  }
+
+  /** Write the index to `path`, to `Store.load` later. */
+  async save(path: string): Promise<void> {
+    await writeFile(path, this.toBytes());
+  }
+
+  /** Load an index written by `save`. */
+  static async load(path: string): Promise<Store> {
+    return Store.fromBytes(await readFile(path));
   }
 
   /** Global start positions of every occurrence of `pattern`, or []. */
@@ -113,8 +142,10 @@ export class Store {
   locate(position: number): { document: string; token: number } | null {
     const docIndex = this.#docOf[position];
     if (docIndex === undefined || docIndex < 0) return null;
-    const doc = this.#docs[docIndex];
-    return { document: doc.id, token: position - doc.offset };
+    return {
+      document: this.documents[docIndex].id,
+      token: position - this.#docOffsets[docIndex],
+    };
   }
 
   /** Number of occurrences of `pattern`, without materializing them. */
@@ -173,23 +204,22 @@ export class Store {
       const spanStart = position + matchLength;
       const docIndex = this.#docOf[spanStart];
       if (docIndex < 0) continue; // Context ended exactly at a document end.
-      const doc = this.#docs[docIndex];
-      const firstToken = spanStart - doc.offset;
-      if (firstToken >= doc.tokens.length) continue;
+      const text = this.documents[docIndex].text;
 
-      let lastToken = firstToken;
-      while (
-        lastToken < doc.tokens.length &&
-        lastToken - firstToken < spanTokens
-      ) {
-        const token = doc.tokens[lastToken];
-        lastToken++;
-        if (SENTENCE_END.has(token.value) && lastToken - firstToken >= 3) break;
+      let end = spanStart;
+      while (this.#ids[end] !== SEPARATOR && end - spanStart < spanTokens) {
+        const value = this.#values[this.#ids[end]];
+        end++;
+        if (SENTENCE_END.has(value) && end - spanStart >= 3) break;
       }
-      const span = doc.tokens.slice(firstToken, lastToken);
-      if (span.length === 0) continue;
+      if (end === spanStart) continue;
 
-      const values = span.map((t) => t.value);
+      const values: string[] = [];
+      const texts: string[] = [];
+      for (let i = spanStart; i < end; i++) {
+        values.push(this.#values[this.#ids[i]]);
+        texts.push(text.slice(this.#starts[i], this.#ends[i]));
+      }
       const key = values.join("");
       const existing = grouped.get(key);
       if (existing) {
@@ -198,13 +228,13 @@ export class Store {
       }
       grouped.set(key, {
         values,
-        texts: span.map((t) => t.text),
-        quote: doc.text.slice(span[0].start, span[span.length - 1].end),
+        texts,
+        quote: text.slice(this.#starts[spanStart], this.#ends[end - 1]),
         source: {
           store: this.name,
-          document: doc.id,
-          start: span[0].start,
-          end: span[span.length - 1].end,
+          document: this.documents[docIndex].id,
+          start: this.#starts[spanStart],
+          end: this.#ends[end - 1],
         },
         matchLength,
         occurrences: 1,
@@ -251,4 +281,44 @@ export class Store {
     }
     return [start, lo];
   }
+}
+
+/** Tokenize, assign ids, and sort: the work `Store.load` skips. */
+function buildIndex(documents: SourceDocument[]): StoreIndex {
+  const vocab = [""];
+  const idOf = new Map<string, number>();
+  const ids: number[] = [];
+  const starts: number[] = [];
+  const ends: number[] = [];
+  const docOf: number[] = [];
+  const docOffsets = new Int32Array(documents.length);
+  documents.forEach((doc, docIndex) => {
+    docOffsets[docIndex] = ids.length;
+    for (const token of tokenize(doc.text)) {
+      let id = idOf.get(token.value);
+      if (id === undefined) {
+        id = vocab.length;
+        vocab.push(token.value);
+        idOf.set(token.value, id);
+      }
+      ids.push(id);
+      starts.push(token.start);
+      ends.push(token.end);
+      docOf.push(docIndex);
+    }
+    ids.push(SEPARATOR);
+    starts.push(0);
+    ends.push(0);
+    docOf.push(-1);
+  });
+  const idArray = Int32Array.from(ids);
+  return {
+    vocab,
+    ids: idArray,
+    suffixArray: buildSuffixArray(idArray),
+    starts: Int32Array.from(starts),
+    ends: Int32Array.from(ends),
+    docOf: Int32Array.from(docOf),
+    docOffsets,
+  };
 }

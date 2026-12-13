@@ -114,6 +114,45 @@ longest-suffix match binary-searches the length, which is monotonic. Huge
 occurrence sets are evenly sampled rather than truncated, to avoid
 suffix-array-order bias.
 
+### Saved index
+
+A store saves to one file and loads without re-tokenizing or re-sorting
+(`src/index_file.ts`). The file is a 32-byte header, a section table, and
+sections that each start on an 8-byte boundary:
+
+- **Header:** magic `SYZYGYIX`, format version, tokenizer version, a CRC-32
+  of everything after the header, and the file length.
+- **Token arrays:** token ids, suffix array, each token's start and end
+  character offsets, each token's document, and each document's first token.
+  All are raw little-endian Int32.
+- **Strings:** store name, document ids and vocabulary as small JSON
+  sections, and the documents' text as one UTF-8 section.
+
+Why this shape:
+
+- **Exact provenance.** The file holds the text the index was built from, so
+  offsets never point into a file that changed on disk or was re-read with
+  other line endings. Saving refuses text UTF-8 cannot round-trip (unpaired
+  surrogates). Loading checks each document's length.
+- **Fail loudly.** A different format or tokenizer version, a truncated file
+  and a checksum mismatch each throw a clear error. A stale index would
+  otherwise give wrong matches and offsets with no sign anything is wrong.
+  Bump `TOKENIZER_VERSION` whenever tokenization changes.
+- **Views, not parsing.** Loading wraps the token arrays in place as
+  `Int32Array` views over the file's bytes. A memory-mapped reader can do the
+  same with no copy, which is what
+  [#27](https://github.com/EthanThatOneKid/syzygy/issues/27) needs.
+- **One store per file.** A shard is a store, so a sharded corpus is a set of
+  these files. Tagged sections let a later version add one, such as an
+  FM-index, without moving the others.
+
+The store itself now keeps tokens as these flat arrays rather than token
+objects, so a freshly built store also uses less heap.
+
+What #27 will still need: the CRC reads every byte, so a memory-mapped loader
+should make it optional; text and vocabulary are decoded into JS strings on
+load; and ids are Int32, so one shard holds under 2^31 tokens.
+
 ### Candidate generation and scoring
 
 Candidates are gathered at the longest match and the next few backoff levels,
