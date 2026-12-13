@@ -85,7 +85,8 @@ bun run start --index notes/ --mmap --prompt "The lighthouse keeper writes"
 Shards are searched as one store, with the same citations. `--mmap` skips the
 checksum unless you add `--verify`.
 
-`--backend fm-index` builds a compressed index instead of a suffix array. The
+`--backend fm-index` (experimental) builds a compressed index instead of a
+suffix array. The
 file is about a third the size and output is identical, but generation is
 about 2 to 3 times slower (see [FM-index](#fm-index)):
 
@@ -558,7 +559,8 @@ to about 5.8k tokens/s and sampling to about 11.4k.
 
 ### FM-index
 
-`--backend fm-index` (library: `Store.build(name, docs, { backend:
+Experimental and opt-in; the suffix array stays the default because it is
+faster. `--backend fm-index` (library: `Store.build(name, docs, { backend:
 "fm-index" })`, or as the last argument of `buildShards`) trades speed for
 size. Measured on the same synthetic corpora, Intel Core Ultra 7 256V, Bun
 1.4.5. File sizes are from `--save-index`. Load, private memory (`RssAnon`)
@@ -578,6 +580,11 @@ the file is the documents' text, which both keep. Builds take about as long
 backends, built, loaded and in 4 shards, on 1M and 5M tokens. The 20M-token
 FM-index run was stopped when the machine ran low on memory, so it is not
 measured.
+
+Where it loses: generation is 2 to 3 times slower (worse on the larger
+corpus), mapped or not, and four FM-index shards are slower again. Where it
+wins: a third of the file size and about half the private memory after a
+copied load.
 
 ## Strengths and limitations
 

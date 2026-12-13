@@ -98,6 +98,7 @@ export interface StoreOptions {
   /**
    * `"suffix-array"` (default) keeps token ids, a suffix array and each
    * token's offsets: 20 bytes per token, fastest to search. `"fm-index"`
+   * (experimental)
    * keeps a compressed index and re-reads tokens from the document text:
    * a much smaller index, slower to generate from. Both give identical
    * results.

@@ -39,7 +39,8 @@ Generate options:
   --shard-tokens N   Split the index into shards of at most N tokens;
                      --save-index then names a directory of shard files
   --backend NAME     Index --corpus as "suffix-array" (default, fastest)
-                     or "fm-index" (smaller index, slower generation)
+                     or "fm-index" (experimental: smaller index, slower
+                     generation)
   --index PATH       Load a saved index instead of reading --corpus. PATH
                      is a file or a directory of shards; repeat --index to
                      list shard files

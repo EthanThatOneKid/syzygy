@@ -226,7 +226,7 @@ above it.
 Each lookup costs one binary search per shard, so generation slows as shards
 are added.
 
-**FM-index.** `Store.build(name, docs, { backend: "fm-index" })` (CLI
+**FM-index (experimental).** `Store.build(name, docs, { backend: "fm-index" })` (CLI
 `--backend fm-index`) swaps the five per-token arrays for an FM-index
 (`src/fm_index.ts`). Results are identical: the same ranges, positions,
 candidates, spans and `generate` output, built, loaded, mapped or sharded.
