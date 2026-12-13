@@ -7,6 +7,7 @@ declare const process: {
   argv: string[];
   env: Record<string, string | undefined>;
   execPath: string;
+  platform: string;
   exit(code?: number): never;
 };
 
@@ -20,9 +21,22 @@ interface BunSubprocess {
 declare const Bun: {
   version: string;
   serve(options: {
+    hostname?: string;
     port: number;
     fetch: (request: Request) => Promise<Response> | Response;
-  }): { port: number; stop(): void };
+  }): { port: number; stop(force?: boolean): void };
+  which(command: string): string | null;
+  spawnSync(
+    command: string[],
+    options?: {
+      stdout?: "pipe" | "inherit" | "ignore";
+      stderr?: "pipe" | "inherit" | "ignore";
+    },
+  ): {
+    exitCode: number | null;
+    success: boolean;
+    stderr: { toString(): string };
+  };
   spawn(
     command: string[],
     options?: {
@@ -35,12 +49,31 @@ declare const Bun: {
 };
 
 declare module "bun:test" {
-  export function test(name: string, fn: () => void | Promise<void>): void;
+  interface Test {
+    (name: string, fn: () => void | Promise<void>, timeout?: number): void;
+    skipIf(condition: boolean): Test;
+  }
+  export const test: Test;
+  export function beforeAll(fn: () => void | Promise<void>): void;
+  export function afterAll(fn: () => void | Promise<void>): void;
+}
+
+declare module "node:fs" {
+  export function existsSync(path: string): boolean;
+  export function lstatSync(path: string): { isSymbolicLink(): boolean };
+  export function mkdtempSync(prefix: string): string;
+  export function readlinkSync(path: string): string;
+  export function realpathSync(path: string): string;
+  export function rmSync(
+    path: string,
+    options?: { recursive?: boolean; force?: boolean },
+  ): void;
 }
 
 declare module "node:fs/promises" {
   export function mkdtemp(prefix: string): Promise<string>;
   export function readFile(path: string, encoding: "utf8"): Promise<string>;
+  export function realpath(path: string): Promise<string>;
   export function readdir(
     path: string,
     options: { withFileTypes: true },
@@ -53,6 +86,7 @@ declare module "node:fs/promises" {
 }
 
 declare module "node:os" {
+  export function homedir(): string;
   export function tmpdir(): string;
 }
 

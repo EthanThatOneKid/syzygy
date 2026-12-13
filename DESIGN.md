@@ -75,13 +75,26 @@ original text written for this project.
   knowledge is a folder of text.
 - **Execution isolation, honestly labeled.** The Deno original ran
   candidates in a child process with no permissions granted. Bun has no
-  runtime permission model, so the v0.2 runner is process isolation only:
-  temp working directory, stripped environment, timeout. The test suite
-  verifies the environment stripping; it does not claim filesystem or
-  network confinement. An OS-sandbox runner (sandbox-exec on macOS,
-  bubblewrap on Linux) is planned in
-  [#33](https://github.com/EthanThatOneKid/syzygy/issues/33) and restores the stronger
-  guarantee, behind the same `CodeRunner` interface.
+  runtime permission model, so the default runner is process isolation
+  only: temp working directory, stripped environment, timeout. The OS
+  sandbox runners ([#33](https://github.com/EthanThatOneKid/syzygy/issues/33))
+  wrap that same harness, behind the same `CodeRunner` interface:
+  - Linux, bubblewrap: new user, network, PID, IPC, UTS and cgroup
+    namespaces. A read-only root holds only `/usr`, the system library
+    directories, `/etc/ld.so.cache` and the Bun binary. `$HOME` and other
+    host files are absent. The run's temp dir is the only writable path.
+  - macOS, sandbox-exec: network denied, writes denied outside the temp dir.
+    Reads are not confined. Apple marks sandbox-exec deprecated, though it
+    still ships (checked on macOS 26).
+  - Windows: no OS sandbox runner.
+
+  Neither sandbox limits CPU or memory beyond the timeout. The default stays
+  process isolation: `verifyCode` never upgrades on its own. Callers opt in
+  with `selectCodeRunner()`, which reports which runner it picked, or
+  `selectCodeRunner({ requireSandbox: true })`, which throws rather than fall
+  back. Tests try a network call, a write outside the temp dir and a read of
+  `$HOME` under the sandbox, and skip with the reason when no sandbox is
+  available.
 
 ## Mechanics
 
@@ -143,11 +156,12 @@ a diversity term is the obvious next step for prose.
   interpreted. The one place corpus content executes is the code lane's
   subprocess, against tests the caller wrote.
 - Test expressions in the code lane are caller-supplied code and run in the
-  same subprocess. Bun provides no permission flags, so candidate code has
-  the invoking user's filesystem and network access. Do not run the code
-  lane over untrusted corpora, and do not expose it to untrusted callers,
-  without an outer isolation boundary (OS sandbox, container, VM) supplied
-  via a custom `CodeRunner`.
+  same subprocess. With the default runner, candidate code has the invoking
+  user's filesystem and network access. Do not run the code lane over
+  untrusted corpora, or expose it to untrusted callers, without an OS
+  sandbox runner (`selectCodeRunner({ requireSandbox: true })`) or an outer
+  boundary such as a container or VM. On macOS the sandbox still lets code
+  read your files; on Windows there is no sandbox runner.
 - The HTTP API has no authentication. It is a local tool; put it behind
   something before exposing it.
 

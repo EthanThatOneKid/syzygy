@@ -53,4 +53,14 @@ export type {
   CodeTest,
   VerifiedCode,
 } from "./src/code.ts";
+export {
+  bubblewrapRunner,
+  sandboxExecRunner,
+  selectCodeRunner,
+} from "./src/sandbox.ts";
+export type {
+  CodeRunnerKind,
+  SelectCodeRunnerOptions,
+  SelectedCodeRunner,
+} from "./src/sandbox.ts";
 export { createHandler } from "./src/server.ts";
