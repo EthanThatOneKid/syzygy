@@ -1,6 +1,7 @@
 {
-  // Compiles the library to dist/ (JS + .d.ts) for Node and TypeScript
-  // consumers. Bun imports the .ts source directly. Run by `prepare`.
+  // Compiles the library to dist/ (JS + .d.ts). dist/ is committed, so no
+  // runtime builds at install. Run `bun run build` and commit dist/ whenever
+  // the source changes; CI fails if dist/ is stale.
   "compilerOptions": {
     "lib": ["ESNext", "DOM"],
     "module": "NodeNext",
@@ -13,7 +14,8 @@
     "rewriteRelativeImportExtensions": true,
     "declaration": true,
     "rootDir": ".",
-    "outDir": "dist"
+    "outDir": "dist",
+    "newLine": "lf"
   },
   "files": ["mod.ts", "integrations/ai-sdk/mod.ts", "src/bun.d.ts"]
 }

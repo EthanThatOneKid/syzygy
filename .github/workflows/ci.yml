@@ -10,20 +10,41 @@ permissions:
 
 jobs:
   core:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
       # Lets the code lane's bubblewrap sandbox tests run instead of skip.
-      - run: sudo apt-get install -y bubblewrap
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y bubblewrap
       - run: bun install --frozen-lockfile
       - run: bun test
-      - run: bun check
-      - name: Format check
+      - if: runner.os == 'Linux'
+        run: bun check
+      - if: runner.os == 'Linux'
+        name: Format check
         run: bun fmt --no-script --check
-      - name: Evaluation harness
+      - if: runner.os == 'Linux'
+        name: dist/ matches the source
+        shell: bash
+        run: |
+          bun run build
+          if [ -n "$(git status --porcelain -- dist)" ]; then
+            git status --short -- dist
+            echo "dist/ is stale: run 'bun run build' and commit dist/."
+            exit 1
+          fi
+      - if: runner.os == 'Linux'
+        name: Packed files include dist/
+        run: npm pack --dry-run --json | grep -q '"dist/integrations/ai-sdk/mod.js"'
+      - if: runner.os == 'Linux'
+        name: Evaluation harness
         run: bun run eval
 
   ai-sdk:
@@ -42,21 +63,82 @@ jobs:
       - name: Tool-calling eval
         run: bun run eval
 
-  # Installs the way a GitHub dependency does (npm runs `prepare`, which
-  # builds dist/), then imports the package by name under Node.
-  package:
-    runs-on: ubuntu-latest
+  # Installs this commit from GitHub into a fresh project, the way a consumer
+  # does, with no extra config. Then imports both subpaths, runs generateText
+  # with createSyzygy, and type-checks a TypeScript consumer.
+  install:
+    name: install (${{ matrix.runtime }}, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        runtime: [npm, pnpm, bun, deno]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+        with:
+          sparse-checkout: scripts
+      - if: matrix.runtime != 'bun' && matrix.runtime != 'deno'
+        uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install --no-package-lock
-      - name: Smoke test dist/ under Node
-        run: node scripts/smoke.mjs
-      - name: Type-check dist/*.d.ts as a consumer
+      - if: matrix.runtime == 'pnpm'
+        run: npm install -g pnpm@12
+      - if: matrix.runtime == 'bun'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - if: matrix.runtime == 'deno'
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Make a fresh project
         run: |
-          npm install --no-save @types/node @types/json-schema
-          node_modules/.bin/tsc -p scripts/tsconfig.smoke.json
-      - name: Packed files include dist/
-        run: npm pack --dry-run --json | grep -q '"dist/integrations/ai-sdk/mod.js"'
+          app="$RUNNER_TEMP/app"
+          mkdir "$app"
+          cp scripts/smoke.mjs scripts/smoke-types.ts "$app/"
+          echo "APP=$app" >> "$GITHUB_ENV"
+      - name: Install from GitHub
+        working-directory: ${{ env.APP }}
+        run: |
+          case "${{ matrix.runtime }}" in
+            npm)
+              echo '{ "type": "module" }' > package.json
+              npm install "github:$REPO#$SHA" ai typescript ;;
+            pnpm)
+              echo '{ "type": "module" }' > package.json
+              pnpm add "github:$REPO#$SHA" ai typescript ;;
+            bun)
+              echo '{ "type": "module" }' > package.json
+              bun add "github:$REPO#$SHA" ai typescript ;;
+            deno)
+              raw="https://raw.githubusercontent.com/$REPO/$SHA"
+              printf '{ "imports": { "syzygy": "%s/mod.ts", "syzygy/ai-sdk": "%s/integrations/ai-sdk/mod.ts" } }\n' "$raw" "$raw" > deno.json
+              deno add npm:ai ;;
+          esac
+      - name: Import both subpaths and run generateText
+        working-directory: ${{ env.APP }}
+        run: |
+          case "${{ matrix.runtime }}" in
+            npm | pnpm) node smoke.mjs ;;
+            bun) bun smoke.mjs ;;
+            deno) deno run --allow-read --allow-write --allow-env --allow-sys smoke.mjs ;;
+          esac
+      - name: Type-check a TypeScript consumer
+        working-directory: ${{ env.APP }}
+        run: |
+          case "${{ matrix.runtime }}" in
+            npm | pnpm)
+              echo '{ "compilerOptions": { "module": "nodenext", "strict": true, "noEmit": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
+              if [ "${{ matrix.runtime }}" = pnpm ]; then pnpm exec tsc -p .; else npx --no-install tsc -p .; fi ;;
+            bun)
+              echo '{ "compilerOptions": { "module": "preserve", "moduleResolution": "bundler", "strict": true, "noEmit": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
+              bun x tsc -p . ;;
+            deno) deno check smoke-types.ts ;;
+          esac
