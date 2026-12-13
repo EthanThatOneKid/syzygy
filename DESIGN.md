@@ -79,7 +79,8 @@ original text written for this project.
   temp working directory, stripped environment, timeout. The test suite
   verifies the environment stripping; it does not claim filesystem or
   network confinement. An OS-sandbox runner (sandbox-exec on macOS,
-  bubblewrap on Linux) is the roadmap item that restores the stronger
+  bubblewrap on Linux) is planned in
+  [#33](https://github.com/EthanThatOneKid/syzygy/issues/33) and restores the stronger
   guarantee, behind the same `CodeRunner` interface.
 
 ## Mechanics

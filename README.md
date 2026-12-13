@@ -10,7 +10,8 @@ The name is a real word: see [The name](#the-name).
 
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
 > API, lanes and [AI SDK integration](integrations/ai-sdk) work. Tests run
-> locally; there is no CI yet. Corpora must fit in memory. See
+> locally; there is no CI yet. Corpora must fit in memory. Planned work is in
+> [the issues](https://github.com/EthanThatOneKid/syzygy/issues). See
 > [Strengths and limitations](#strengths-and-limitations).
 
 ## Quickstart
@@ -168,28 +169,60 @@ Options include:
 
 ## Vercel AI SDK
 
-[`integrations/ai-sdk`](integrations/ai-sdk) connects syzygy to the AI SDK in two
-ways:
+[`integrations/ai-sdk`](integrations/ai-sdk) connects syzygy to the AI SDK in
+two independent ways. It lives in this repo only, not on npm, and has its own
+dependencies; the core has none.
 
-- **As tools for an LLM:** `syzygyTools(engine)` lets a model search the
-  corpus, do exact math, find a function from examples, or verify code. Each
-  result comes back cited or verified.
-- **As the model:** `createSyzygy({ engine })` makes syzygy itself the model,
-  with no LLM and no API key. It calls the tools you pass in, its own
-  included, fills their arguments from the request, and answers from their
-  results with citations. It handles its own tools and yours differently;
-  see [Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
+**Syzygy as the model** (`createSyzygy`): no LLM and no API key. With no
+tools, it continues the prompt from your corpus:
 
 ```ts
-const result = await generateText({
-  model: createSyzygy({ engine })(),
-  tools: { ...syzygyTools(engine), weather },
-  stopWhen: isStepCount(3),
-  prompt: "what is 2/3 + 5/7?",
-}); // → exactMath({ expression: "2/3 + 5/7" }), answer "2/3 + 5/7 = 29/21", cited
+import { generateText, isStepCount } from "ai";
+import { Engine } from "./mod.ts";
+import { createSyzygy, syzygyTools } from "./integrations/ai-sdk/mod.ts";
+
+const engine = Engine.fromDocuments([
+  { id: "tides.md", text: "The tide comes in over the dark rocks..." },
+]);
+const syzygy = createSyzygy({ engine });
+
+await generateText({ model: syzygy(), prompt: "The tide comes in over" });
+// → "the dark rocks and lifts the boats in the harbor.", cited as corpus:tides.md
 ```
 
-How well syzygy calls tools without weights, on a hold-out set of 50
+Pass tools, and it calls them. Each call takes one request per turn, so allow
+two steps: one to call the tool, one to answer from its result.
+`syzygyTools(engine)` adds exact math, function synthesis and corpus search:
+
+```ts
+await generateText({
+  model: syzygy(),
+  tools: syzygyTools(engine),
+  stopWhen: isStepCount(2),
+  prompt: "what is 2/3 + 5/7?",
+});
+// → exactMath({ expression: "2/3 + 5/7" }), then "2/3 + 5/7 = 29/21",
+//   cited as tool:exactMath and template:exactMath
+```
+
+Your own tools work too, with or without `syzygyTools`. Syzygy handles them
+differently from its own; see
+[Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
+
+**Syzygy as tools for an LLM** (`syzygyTools` alone): a real LLM decides when
+to call them, and each result comes back cited or verified. This needs the
+LLM's API key:
+
+```ts
+await generateText({
+  model: "anthropic/claude-sonnet-5.5",
+  tools: syzygyTools(engine),
+  stopWhen: isStepCount(5),
+  prompt: "What happens when the tide comes in? Cite the source.",
+});
+```
+
+How well syzygy as the model calls tools, on a hold-out set of 50
 requests (with unit abbreviations declared as aliases):
 
 | Requests                      | Result                               |
@@ -201,8 +234,7 @@ requests (with unit abbreviations declared as aliases):
 
 The author wrote both small test sets. The last gains came from phrasings
 added after the hold-out set had been seen; the integration's README has the
-caveats. An LLM would get nearly every reworded request right. The
-integration has its own dependencies; the core has none.
+caveats. An LLM would get nearly every reworded request right.
 
 ## Performance
 
@@ -265,7 +297,7 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   call; see [Vercel AI SDK](#vercel-ai-sdk).
 - **Fluency is borrowed.** Output is stitched from real spans, so it reads
   well within a span but can jump between topics at the seams. Stitching is
-  greedy, one span at a time.
+  greedy, one span at a time ([#31](https://github.com/EthanThatOneKid/syzygy/issues/31)).
 - **Copied verbatim.** Only index text you have the right to use, and mind
   the license of any corpus you ship. Provenance makes attribution possible;
   it does not grant rights.
@@ -274,10 +306,11 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   Accented letters and non-Latin scripts are split into single characters
   ("café" is `caf` + `é`), so matching in other languages is poor.
 - **In memory and rebuilt every run.** The index isn't saved; a 14M-token
-  corpus takes about 43s to index at startup and lives in the heap. A
-  trillion-token corpus would need an FM-index and memory-mapped shards.
+  corpus takes about 43s to index at startup and lives in the heap
+  ([#28](https://github.com/EthanThatOneKid/syzygy/issues/28)). A trillion-token corpus would need an FM-index and
+  memory-mapped shards ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
 - **The code lane is not a sandbox.** It isolates the process only; see
-  [Lanes](#lanes).
+  [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
 - **Narrow lanes.** Math has no variables or functions. Synthesis picks from
   a small fixed library of list-to-number programs (`sum(e)`, `max(e)`,
   `first + last`, ...), so it can't find anything outside it. The code lane
@@ -363,17 +396,6 @@ Syzygy combines old ideas. In rough historical order:
   and what we chose differently. Syzygy adds provenance on every span,
   refusal on insufficient coverage, inspectable head scores, and a fifth head
   (frequency). Syzygy is not affiliated with Eclipse or failure.fail.
-
-## Roadmap
-
-- [ ] Sharded, memory-mapped stores; FM-index for large corpora
-- [ ] Web lane: fetched pages become a temporary context store, with URLs as
-      provenance
-- [ ] Evaluation harness: known-answer and synthesis benchmarks with strict
-      grading, run in CI
-- [ ] Better stitching: beam search over spans instead of greedy choice
-- [ ] Corpus tooling: build an index once, load it without re-tokenizing
-- [ ] A small web UI that shows spans lighting up in their source documents
 
 ## Development
 
