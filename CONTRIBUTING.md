@@ -15,6 +15,10 @@ request. `bun run eval` fails if a suite scores below `eval/baseline.json`. If
 your change improves a score, run `bun run eval --update` and commit the new
 baseline with it.
 
+`dist/` holds the compiled library that installs from GitHub use. When you
+change `mod.ts`, `src/` or `integrations/ai-sdk/`, run `bun run build` and
+commit `dist/` with your change. CI fails if `dist/` is stale.
+
 Ground rules:
 
 - **Provenance is not optional.** Any change to generation must keep every

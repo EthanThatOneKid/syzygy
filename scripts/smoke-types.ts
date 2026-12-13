@@ -1,5 +1,5 @@
 // Packaging type check: resolves both subpaths by name to dist/*.d.ts, the
-// way a TypeScript consumer on Node does. See tsconfig.smoke.json.
+// way a TypeScript consumer on Node, Bun or Deno does, with no extra config.
 import { Engine, type GenerateResult, type SourceDocument } from "syzygy";
 import {
   createSyzygy,
