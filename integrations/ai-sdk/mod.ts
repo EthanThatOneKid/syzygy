@@ -44,6 +44,8 @@ export type {
   RouteStage,
   ToolParser,
 } from "./router.ts";
+export { BUILT_IN_RESULT_PATHS, chainCall, planCalls } from "./plan.ts";
+export type { EarlierResult, PlanPart } from "./plan.ts";
 export { normalizeWord, pickEnums } from "./matching.ts";
 export type { EnumPick } from "./matching.ts";
 export {

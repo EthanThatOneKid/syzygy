@@ -29,14 +29,14 @@ import map, and the [Runtimes](../../README.md#runtimes) table.
 
 ## At a glance
 
-| As the model, syzygy...                  | Details                                                                                             |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| calls tools from requests in their words | 20/20 on the hold-out set                                                                           |
-| calls tools from reworded requests       | 13/24; most of the rest get no call                                                                 |
-| avoids wrong calls                       | 1 wrong call in 44 in-scope requests; 0 of 6 out-of-scope requests got a call                       |
-| makes one call per user turn             | no multi-step plans, no parallel calls ([#13](https://github.com/EthanThatOneKid/syzygy/issues/13)) |
-| answers only from what it was given      | tool results, the corpus or the conversation, with a citation for every copied piece                |
-| costs nothing to run                     | no LLM, no API key, no network; the same request always gets the same call                          |
+| As the model, syzygy...                  | Details                                                                              |
+| ---------------------------------------- | ------------------------------------------------------------------------------------ |
+| calls tools from requests in their words | 20/20 on the hold-out set                                                            |
+| calls tools from reworded requests       | 13/24; most of the rest get no call                                                  |
+| avoids wrong calls                       | 1 wrong call in 44 in-scope requests; 0 of 6 out-of-scope requests got a call        |
+| calls several tools for several asks     | in parallel, or chained on an earlier result; see [Several asks](#several-asks)      |
+| answers only from what it was given      | tool results, the corpus or the conversation, with a citation for every copied piece |
+| costs nothing to run                     | no LLM, no API key, no network; the same request always gets the same call           |
 
 **Use it** for structured or command-like requests, tests and offline
 development. It also works as a free fallback where no call is acceptable
@@ -62,7 +62,7 @@ const syzygy = createSyzygy({ engine });
 // No tools: continue the prompt from the corpus.
 await generateText({ model: syzygy(), prompt: "The tide comes in over" });
 
-// Your own tools: one call per turn, so allow a step to call and one to answer.
+// Your own tools: allow a step to call and one to answer.
 await generateText({
   model: syzygy(),
   tools: { weather },
@@ -139,6 +139,77 @@ Words match loosely, by a small fixed set of rules:
   number or "from" fills the source property. "how many feet are in 3
   meters" gives `from: "meters"`, `to: "feet"`.
 
+### Several asks
+
+A request with several asks gets one call per ask:
+
+```ts
+await generateText({
+  model: syzygy(),
+  tools: { ...syzygyTools(engine), convertUnits },
+  stopWhen: isStepCount(4),
+  prompt: "convert 10 km to miles and what is 2/3 + 5/7",
+});
+// step 1 → convertUnits({ amount: 10, ... }) and exactMath({ expression: "2/3 + 5/7" })
+// step 2 → both answers, one line each, each cited
+```
+
+- **Splitting:** syzygy splits at `;`, `?` or `!` between sentences, "and",
+  "and also", "and then" and "then". Each part is routed on its own, with
+  the same stages.
+- **Every part must route,** or wait on the part before it (see Chained
+  calls). Otherwise syzygy makes one call for the whole request, as before.
+  "convert 10 km to miles and tell me a joke" gets one call.
+- **No split inside an ask.** If the whole request's call has an argument
+  across a separator, syzygy doesn't split there. "add 2 and 3" and
+  "[2,2] -> 4; [3,5] -> 15" stay one call each.
+- **Corpus coverage isn't enough.** A part whose only match is two words the
+  corpus holds doesn't count as routed.
+- **Parallel:** all parts' calls go out in one step, and the SDK runs them
+  together. `providerMetadata.syzygy.calls` has each call's arguments, with
+  positions in the whole request, and the `part` it came from. The
+  top-level `method`, `score` and `arguments` are the first call's.
+
+**Chained calls.** A later part can use an earlier part's result:
+
+```ts
+await generateText({
+  model: syzygy(),
+  tools: { ...syzygyTools(engine), convertUnits },
+  stopWhen: isStepCount(4),
+  prompt: "what is 2/3 + 5/7, then convert it from km to miles",
+});
+// step 1 → exactMath({ expression: "2/3 + 5/7" })
+// step 2 → convertUnits({ amount: 1.380952380952381, from: "kilometers", to: "miles" })
+//          (the decimal, since 29/21 isn't a number argument)
+// step 3 → "2/3 + 5/7 = 29/21" and the conversion, one line each
+```
+
+- **A part waits** when it doesn't route alone, comes after another part,
+  and has exactly one of "it", "that", "this", "the result" or "the
+  answer". It refers to the part just before it.
+- **The value:** after that part's result comes back, syzygy puts a value
+  from the result in place of the reference and routes the part again. The
+  value is the field the tool declares as `result` in
+  `providerOptions.syzygy` (a path, or a list tried in order), else the
+  result itself if it is a scalar, else its only scalar field.
+  `exactMath` tries `exact`, then `decimal`. Anything else is ambiguous,
+  and the part gets no call.
+- **The checks:** the call is kept only if one argument holds the copied
+  value whole and another uses the request's own words. "what is 2/3 + 5/7
+  and is that more than 1" gets no second call: it would only repeat the
+  value. A failed or refused result is never copied.
+- **Provenance:** the argument's `[start, end)` is the reference ("it"), and
+  its `from` names the document (`tool:<name>`) and the value's position in
+  it. The step's `providerMetadata.syzygy.documents` holds that document.
+- **Steps:** each link in a chain takes a step, so set `stopWhen` to the
+  number of links plus two. Syzygy stops at a step it can't route, and
+  answers from what it has.
+
+The model keeps no state between steps. It plans the request again at each
+step and checks the earlier calls against the plan. If they don't match,
+such as calls another model made, it answers from the results as before.
+
 `toolChoice: "none"` skips tools. With `"required"` or a specific tool,
 syzygy refuses when nothing fits, and `generateText` throws
 `ToolChoiceViolationError`.
@@ -146,8 +217,10 @@ syzygy refuses when nothing fits, and `generateText` throws
 ### Answer turn and text
 
 When tool results follow the request, syzygy copies the answer from them;
-see [Answers from tool results](#answers-from-tool-results). It makes one
-tool call per user turn and doesn't plan steps.
+see [Answers from tool results](#answers-from-tool-results). With several
+results, each is answered on its own line, in request order. A part's answer
+reads only that part of the request, so "relevant fields" match its own
+words. If a part still waits on a result, syzygy makes that call first.
 
 All text is copied from the corpus, the system prompt, earlier messages or
 tool results. Earlier messages are cited by role and position in the
@@ -177,7 +250,7 @@ penalties, JSON `responseFormat`, provider-defined tools and file parts.
 
 ### How well it calls tools
 
-`bun run eval` sends two sets of 50 requests from
+`bun run eval` sends two sets of 50 single-ask requests from
 [`experiments/tool-router`](../../experiments/tool-router) through
 `generateText`. The tools are `syzygyTools` plus `convertUnits`, an ordinary
 tool with an enum of unit names. `convertUnits` runs in three setups: schema
@@ -208,6 +281,28 @@ wrong call has the wrong tool or wrong arguments.
   call, 6/6 out of scope with no call. The words-in-numbers rules were
   chosen from this set's failures, so their jump there (6 to 16) overstates
   the gain.
+
+**Several asks.** The `multi` set has 24 requests from
+[`multi.ts`](../../experiments/tool-router/multi.ts): independent asks,
+chained asks, single asks with "and" or ";" in them that must not be split,
+and out-of-scope requests. It was written with the feature, so it checks the
+feature works; it isn't a hold-out score. "Right" means every expected call
+in order and no other. Each request runs the whole tool loop.
+
+| multi                       | Parallel | Chained | Must not split | Out of scope, no call |
+| --------------------------- | -------- | ------- | -------------- | --------------------- |
+| schema only                 | 6/10     | 1/5     | 5/6            | 2/3                   |
+| schema + aliases            | 10/10    | 5/5     | 6/6            | 2/3                   |
+| schema + aliases + examples | 10/10    | 5/5     | 6/6            | 2/3                   |
+
+- Without aliases, "km" is not a unit, so parts with it don't route and the
+  request falls back to one call. One of those is wrong: "convert 5 miles to
+  km and then convert the result from km to meters" calls
+  `convertUnits({ amount: 5, from: "miles", to: "meters" })`.
+- The out-of-scope miss is a single call, not a split: "tell me a joke and
+  then sing a song" searches the corpus for "and then".
+- The original and hold-out numbers above didn't change. A single-ask
+  request that gets more than one call now counts as a wrong call; none did.
 
 Still missed:
 
@@ -433,7 +528,7 @@ bun install
 bun test                 # no API key needed
 bun check
 bun run example:model    # syzygy as the model; no API key
-bun run eval             # tool calling: two sets of 50 requests, three setups
+bun run eval             # tool calling: two sets of 50, the multi set, three setups
 AI_GATEWAY_API_KEY=... bun run example   # a real LLM calls syzygy's tools
 ```
 
@@ -449,5 +544,7 @@ Each feature's decisions are recorded in its issue: tools
 ([#7](https://github.com/EthanThatOneKid/syzygy/issues/7)), answers
 ([#9](https://github.com/EthanThatOneKid/syzygy/issues/9)), loose matching
 ([#10](https://github.com/EthanThatOneKid/syzygy/issues/10)), words to symbols
-([#11](https://github.com/EthanThatOneKid/syzygy/issues/11)) and example
-requests ([#12](https://github.com/EthanThatOneKid/syzygy/issues/12)).
+([#11](https://github.com/EthanThatOneKid/syzygy/issues/11)), example
+requests ([#12](https://github.com/EthanThatOneKid/syzygy/issues/12)) and
+several calls per request
+([#13](https://github.com/EthanThatOneKid/syzygy/issues/13)).

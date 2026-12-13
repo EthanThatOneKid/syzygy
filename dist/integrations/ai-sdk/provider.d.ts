@@ -1,9 +1,12 @@
 /**
  * Syzygy as a Vercel AI SDK model (LanguageModelV4).
  *
- * - A call turn (the last message is from the user) routes to one of the
- *   tools passed in, when one fits, and emits a tool call. Otherwise it
+ * - A call turn (the last message is from the user) routes to the tools
+ *   passed in and emits a tool call when one fits. A request with several
+ *   asks gets one call per ask in the same step (plan.ts). Otherwise it
  *   continues the request from the corpus.
+ * - A chained turn (tool results follow, and a part of the request waits for
+ *   one of them) routes that part with a value copied from the result.
  * - An answer turn (tool results follow the last user message) answers by
  *   copying from the tool results through answer strategies and templates
  *   (answers.ts), cited as `tool:<name>`, `input:<name>` and `template:<name>`.

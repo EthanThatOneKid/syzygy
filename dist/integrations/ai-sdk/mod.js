@@ -17,6 +17,7 @@
 export { syzygyTools } from "./tools.js";
 export { createSyzygy, SyzygyLanguageModel } from "./provider.js";
 export { BUILT_IN_PARSERS, DEFAULT_ROUTE_STAGES, exampleStage, fillFromSchema, parserStage, routeToolCall, schemaStage, } from "./router.js";
+export { BUILT_IN_RESULT_PATHS, chainCall, planCalls } from "./plan.js";
 export { normalizeWord, pickEnums } from "./matching.js";
 export { lex, pattern, phrase, read, readerParser, render, rewrite, word, } from "./rewrite.js";
 export { ARITHMETIC_FORMS, ARITHMETIC_RULE_SETS, FRACTION_WORDS, FUNCTION_EXAMPLE_NOTATION, FUNCTION_EXAMPLE_SEPARATORS, MATH_READER, NUMBER_WORDS, OPERATOR_WORDS, partialParseGuard, SYNTH_READER, } from "./rules.js";
