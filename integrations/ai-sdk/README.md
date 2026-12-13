@@ -53,6 +53,27 @@ const result = await generateText({
 `bun run example:model` shows it call its own tools and a developer's tool,
 continue text from the corpus, and refuse. It needs no API key.
 
+### Syzygy's tools and your tools
+
+The model treats two kinds of tools differently. **Syzygy's tools** come from
+`syzygyTools(engine)`. **Your tools** are any other AI SDK tool, such as
+`weather`. In both cases the SDK runs the tool's `execute`; syzygy only picks
+the tool, fills its input and writes the answer.
+
+| Step              | Syzygy's tools                                                                                                                                                         | Your tools                                                                                                                                                          |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Picking the tool  | `exactMath` and `synthesizeFunction` have built-in parsers. `searchCorpus` has built-in example phrasings ("tell me about {prompt}").                                  | Your `examples`, if you list them. Otherwise the keywords the request shares with the tool's name, description, property names and enum values.                     |
+| Filling the input | The parsers write canonical input: "what is three times four" gives `{ expression: "3 * 4" }`. `searchCorpus` takes the longest part of the request the corpus covers. | Each argument is read from the request by type: enum values (with your `aliases`), numbers, booleans, lists, `pattern` matches, quoted text, or the leftover words. |
+| Answering         | Built-in templates: "3 * 4 = 12", "sum(e)", the search text.                                                                                                           | Your `answer` template. Without one, syzygy picks a field: `weather` returning `{ temperatureC: 20 }` answers just "20".                                            |
+
+- **The built-in behavior is keyed by tool name.** Keep the names `exactMath`,
+  `synthesizeFunction` and `searchCorpus`. A renamed copy is routed like
+  your own tools.
+- **Syzygy never calls `verifiedCode`.** Its `tests` argument is a list of
+  objects, which the router can't fill from a request. Use it with an LLM.
+- **Pass `syzygyTools` to get math and synthesis.** Without them, "what is 3
+  times 4" gets no call, and syzygy can only continue text from the corpus.
+
 ### Call turn
 
 When the last message is from the user, routing runs these stages in order.

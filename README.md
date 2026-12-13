@@ -167,7 +167,8 @@ ways:
 - **As the model:** `createSyzygy({ engine })` makes syzygy itself the model,
   with no LLM and no API key. It calls the tools you pass in, its own
   included, fills their arguments from the request, and answers from their
-  results with citations.
+  results with citations. It handles its own tools and yours differently;
+  see [Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
 
 ```ts
 const result = await generateText({
