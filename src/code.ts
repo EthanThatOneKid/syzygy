@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SourceDocument } from "./store.ts";
@@ -126,11 +126,67 @@ export async function verifyCode(
  * Honest limit: Bun has no runtime permission model, so this is process
  * isolation, not a security sandbox. Candidate code runs with the invoking
  * user's filesystem and network access. Only verify corpora you trust, or
- * inject a CodeRunner backed by an OS sandbox (sandbox-exec, bubblewrap, a
- * container) — the interface is the seam. See DESIGN.md.
+ * use an OS-sandbox runner from `selectCodeRunner` (bubblewrap on Linux,
+ * sandbox-exec on macOS). See DESIGN.md.
  */
-export const bunSubprocessRunner: CodeRunner = async (candidate, tests) => {
-  const harness = `
+export const bunSubprocessRunner: CodeRunner = (candidate, tests) =>
+  runHarness(candidate, tests, ({ file }) => [process.execPath, "run", file]);
+
+/** Where the harness lives for one run. Paths are real (symlinks resolved). */
+export interface HarnessPaths {
+  /** The run's temp directory: working directory, HOME and TMPDIR. */
+  dir: string;
+  /** The harness file inside `dir`. */
+  file: string;
+}
+
+/**
+ * Write the test harness into a fresh temp directory and run the command
+ * that `command` builds for it, with a stripped environment and a 10-second
+ * timeout. Every runner in this package goes through here, so they share the
+ * same harness, environment and timeout; they differ only in the command
+ * (bare Bun, or Bun wrapped in an OS sandbox).
+ */
+export async function runHarness(
+  candidate: CodeCandidate,
+  tests: CodeTest[],
+  command: (paths: HarnessPaths) => string[],
+): Promise<CodeRunResult> {
+  let dir: string | undefined;
+  try {
+    dir = await realpath(await mkdtemp(join(tmpdir(), "syzygy-sandbox-")));
+    const file = join(dir, "candidate.ts");
+    await writeFile(file, harnessSource(candidate, tests));
+    const child = Bun.spawn(command({ dir, file }), {
+      cwd: dir,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: dir,
+        TMPDIR: dir,
+      },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const timer = setTimeout(() => child.kill(), 10_000);
+    try {
+      const [stdout, stderr, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      return { passed: exitCode === 0, output: stdout + stderr };
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch (error) {
+    return { passed: false, output: String(error) };
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+function harnessSource(candidate: CodeCandidate, tests: CodeTest[]): string {
+  return `
 ${candidate.code}
 const __tests = ${JSON.stringify(tests.map((t) => t.expected))};
 const __calls = [${tests.map((t) => `() => (${t.call})`).join(", ")}];
@@ -155,37 +211,7 @@ for (let i = 0; i < __calls.length; i++) {
 console.log(__passed + "/" + __calls.length + " passed");
 if (__passed !== __calls.length) process.exit(1);
 `;
-  const dir = await mkdtemp(join(tmpdir(), "syzygy-sandbox-"));
-  const file = join(dir, "candidate.ts");
-  try {
-    await writeFile(file, harness);
-    const child = Bun.spawn([process.execPath, "run", file], {
-      cwd: dir,
-      env: {
-        PATH: process.env.PATH ?? "",
-        HOME: dir,
-        TMPDIR: dir,
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    const timer = setTimeout(() => child.kill(), 10_000);
-    try {
-      const [stdout, stderr, exitCode] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      return { passed: exitCode === 0, output: stdout + stderr };
-    } finally {
-      clearTimeout(timer);
-    }
-  } catch (error) {
-    return { passed: false, output: String(error) };
-  } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => {});
-  }
-};
+}
 
 function relevance(queryWords: Set<string>, text: string): number {
   if (queryWords.size === 0) return 0;
