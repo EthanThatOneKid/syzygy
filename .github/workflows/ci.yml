@@ -54,5 +54,9 @@ jobs:
       - run: npm install --no-package-lock
       - name: Smoke test dist/ under Node
         run: node scripts/smoke.mjs
+      - name: Type-check dist/*.d.ts as a consumer
+        run: |
+          npm install --no-save @types/node @types/json-schema
+          node_modules/.bin/tsc -p scripts/tsconfig.smoke.json
       - name: Packed files include dist/
         run: npm pack --dry-run --json | grep -q '"dist/integrations/ai-sdk/mod.js"'

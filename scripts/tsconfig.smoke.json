@@ -1,0 +1,15 @@
+{
+  // Checks dist/*.d.ts as a Node consumer sees them; skipLibCheck stays off
+  // so broken declarations fail. Needs @types/node and @types/json-schema.
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false,
+    "types": ["node"]
+  },
+  "files": ["smoke-types.ts"]
+}

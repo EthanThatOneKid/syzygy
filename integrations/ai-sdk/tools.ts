@@ -7,7 +7,7 @@
  * compact form (text plus citations, via `toModelOutput`); the application
  * still gets the full result, head scores included.
  */
-import { jsonSchema, tool } from "ai";
+import { jsonSchema, type Tool, tool } from "ai";
 import {
   bunSubprocessRunner,
   type CodeRunner,
@@ -80,9 +80,19 @@ export type VerifiedCodeOutput =
     };
 
 /** The tools that are always on. */
-export type SyzygyTools = ReturnType<typeof baseTools>;
+export type SyzygyTools = {
+  searchCorpus: Tool<
+    { prompt: string; maxTokens?: number },
+    SearchCorpusOutput
+  >;
+  exactMath: Tool<{ expression: string }, ExactMathOutput>;
+  synthesizeFunction: Tool<{ examples: string }, SynthesizeFunctionOutput>;
+};
 /** `verifiedCode`, added with `{ code: true }`. */
-export type VerifiedCodeTool = ReturnType<typeof verifiedCodeTool>;
+export type VerifiedCodeTool = Tool<
+  { query: string; tests: CodeTest[] },
+  VerifiedCodeOutput
+>;
 
 /**
  * Syzygy's lanes as an AI SDK `ToolSet`: `searchCorpus`, `exactMath` and
@@ -103,7 +113,7 @@ export function syzygyTools(engine: Engine, options: SyzygyToolsOptions = {}) {
     : tools;
 }
 
-function baseTools(engine: Engine, options: SyzygyToolsOptions) {
+function baseTools(engine: Engine, options: SyzygyToolsOptions): SyzygyTools {
   const maxTokensLimit = options.maxTokens ?? 80;
 
   const searchCorpus = tool({
@@ -213,7 +223,10 @@ function baseTools(engine: Engine, options: SyzygyToolsOptions) {
   return { searchCorpus, exactMath, synthesizeFunction };
 }
 
-function verifiedCodeTool(engine: Engine, options: SyzygyToolsOptions) {
+function verifiedCodeTool(
+  engine: Engine,
+  options: SyzygyToolsOptions,
+): VerifiedCodeTool {
   const runner = options.codeRunner ?? bunSubprocessRunner;
   const documents: SourceDocument[] = engine.stores.flatMap(
     (store) => store.documents,
