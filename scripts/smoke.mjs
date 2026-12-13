@@ -20,17 +20,17 @@ import {
 import { createSyzygy } from "syzygy/ai-sdk";
 import { generateText } from "ai";
 
-const runtime = typeof Deno !== "undefined"
-  ? "deno"
-  : typeof Bun !== "undefined"
-  ? "bun"
-  : "node";
+const runtime =
+  typeof Deno !== "undefined"
+    ? "deno"
+    : typeof Bun !== "undefined"
+      ? "bun"
+      : "node";
 
 const docs = [
   {
     id: "notes.md",
-    text:
-      "The lighthouse keeper writes the depth of the water in a leather book every morning.",
+    text: "The lighthouse keeper writes the depth of the water in a leather book every morning.",
   },
   { id: "tides.md", text: "The tide comes in over the wet sand at dusk." },
 ];
@@ -105,9 +105,9 @@ if (runtime !== "bun") {
 }
 
 console.log(
-  `ok (${runtime}): ${
-    JSON.stringify(result.text)
-  } with ${spans.length} cited span(s)`,
+  `ok (${runtime}): ${JSON.stringify(
+    result.text,
+  )} with ${spans.length} cited span(s)`,
 );
 
 function assert(condition, message) {

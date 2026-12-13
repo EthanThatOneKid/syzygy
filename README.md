@@ -18,7 +18,7 @@ The name is a real word: see [The name](#the-name).
 ## Quickstart
 
 The CLI requires [Bun](https://bun.sh) 1.x. There are no dependencies to
-install. To use syzygy as a library from Bun or Node, see
+install. To use syzygy as a library from Bun, Node or Deno, see
 [Library use](#library-use).
 
 ```sh
@@ -201,24 +201,46 @@ pnpm add github:EthanThatOneKid/syzygy
 
 To pin a version, add a tag or full commit SHA:
 `github:EthanThatOneKid/syzygy#<tag-or-sha>`. Import the core from `syzygy`
-and the [AI SDK integration](#vercel-ai-sdk) from `syzygy/ai-sdk`.
+and the [AI SDK integration](#vercel-ai-sdk) from `syzygy/ai-sdk`. The
+compiled JavaScript and types are committed in `dist/`, so nothing builds at
+install and TypeScript needs no extra settings.
 
-Bun runs the TypeScript source, so it needs no build. Bun may print
-"Blocked 1 postinstall"; that is the Node build, and Bun can skip it. For
-types under Bun, add `"customConditions": ["bun"]` to `tsconfig.json`.
+Deno cannot install GitHub dependencies, so it imports the TypeScript
+source by URL. Map both names in `deno.json`, pinned to a commit SHA:
 
-npm and pnpm compile `dist/` at install time with the `prepare` script.
-Recent pnpm versions (tested: 12) block that script until you allow it: add
-the `allowBuilds` entry that pnpm prints to `pnpm-workspace.yaml` and
-install again. The entry names the exact commit, so update it when you
-change the pin.
+```json
+{
+  "imports": {
+    "syzygy": "https://raw.githubusercontent.com/EthanThatOneKid/syzygy/<sha>/mod.ts",
+    "syzygy/ai-sdk": "https://raw.githubusercontent.com/EthanThatOneKid/syzygy/<sha>/integrations/ai-sdk/mod.ts"
+  }
+}
+```
 
-Most of syzygy runs on Node 24 and Bun alike. A few features need Bun, and
-on Node they throw an error that says so:
+For `syzygy/ai-sdk`, also run `deno add npm:ai npm:zod`. `Store` files need
+`--allow-read` and `--allow-write`; `ai` needs `--allow-env` and
+`--allow-sys`.
 
-| Node and Bun                                                                                                                  | Bun only                                                                                                                    |
+### Runtimes
+
+CI installs each commit from GitHub into a fresh project on every cell
+below, runs `generateText` through `syzygy/ai-sdk`, and type-checks a
+TypeScript consumer.
+
+| Runtime                | Windows | macOS | Linux |
+| ---------------------- | ------- | ----- | ----- |
+| Node 24 (npm, pnpm 12) | yes     | yes   | yes   |
+| Bun 1.4.5              | yes     | yes   | yes   |
+| Deno 2                 | yes     | yes   | yes   |
+
+A few features need Bun. On Node and Deno they throw an error that says so:
+
+| Every runtime                                                                                                                 | Bun only                                                                                                                    |
 | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `Engine`, `Store` (save and load), `ShardedStore`, math, synthesis, `createHandler` (any fetch-style server), `syzygy/ai-sdk` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
+
+`mmap` loading also does not work on Windows, even under Bun. Browsers and
+Cloudflare Workers are not supported: the core imports `node:fs`.
 
 ```ts
 import { Engine } from "syzygy";
