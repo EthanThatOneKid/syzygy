@@ -8,7 +8,7 @@
  * still gets the full result, head scores included.
  */
 import { jsonSchema, tool } from "ai";
-import { bunSubprocessRunner, evaluateMath, extractCodeCandidates, parseSynthSpec, synthesize, verifyCode, } from "../../mod.js";
+import { bunSubprocessRunner, evaluateMath, extractCodeCandidates, parseSynthSpec, synthesizeOrRefuse, verifyCode, } from "../../mod.js";
 export function syzygyTools(engine, options = {}) {
     const tools = baseTools(engine, options);
     return options.code
@@ -91,7 +91,8 @@ function baseTools(engine, options) {
     });
     const synthesizeFunction = tool({
         description: "Find the simplest function from a list of numbers to a number that fits every example, " +
-            "verified against all of them. Refuses when no program fits.",
+            "verified against all of them. Refuses when no program fits, or when programs that fit disagree " +
+            "on a probe input; then ask what that input should give.",
         inputSchema: jsonSchema({
             type: "object",
             properties: {
@@ -111,10 +112,17 @@ function baseTools(engine, options) {
             catch (error) {
                 return { error: errorMessage(error) };
             }
-            const result = synthesize(parsed);
-            if (!result)
+            const result = synthesizeOrRefuse(parsed);
+            if (!("refused" in result))
+                return { refused: false, ...result };
+            if (result.refused === "no-fit")
                 return { refused: true, reason: "no-fit" };
-            return { refused: false, ...result };
+            return {
+                refused: true,
+                reason: "ambiguous",
+                probe: result.probe,
+                alternatives: result.alternatives,
+            };
         },
     });
     return { searchCorpus, exactMath, synthesizeFunction };

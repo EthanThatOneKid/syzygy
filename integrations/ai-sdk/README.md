@@ -498,12 +498,12 @@ const { text } = await generateText({
 });
 ```
 
-| Tool                 | Input                                   | Returns                                                                         |
-| -------------------- | --------------------------------------- | ------------------------------------------------------------------------------- |
-| `searchCorpus`       | `prompt`, `maxTokens?`                  | text copied from the corpus with its spans, or `insufficient-coverage`          |
-| `exactMath`          | `expression`                            | an exact fraction and a decimal, or an error                                    |
-| `synthesizeFunction` | `examples` (`"[1,2,3] -> 14; ..."`)     | the simplest program that fits every example, or `no-fit`                       |
-| `verifiedCode`       | `query`, `tests[]` (`{call, expected}`) | the first corpus function that passes every test, with its source, or `no-pass` |
+| Tool                 | Input                                   | Returns                                                                          |
+| -------------------- | --------------------------------------- | -------------------------------------------------------------------------------- |
+| `searchCorpus`       | `prompt`, `maxTokens?`                  | text copied from the corpus with its spans, or `insufficient-coverage`           |
+| `exactMath`          | `expression`                            | an exact fraction and a decimal, or an error                                     |
+| `synthesizeFunction` | `examples` (`"[1,2,3] -> 14; ..."`)     | the simplest program that fits every example, `no-fit`, or `ambiguous` + `probe` |
+| `verifiedCode`       | `query`, `tests[]` (`{call, expected}`) | the first corpus function that passes every test, with its source, or `no-pass`  |
 
 - **Refusals are results.** A tool that can't answer never throws. It
   returns `{ refused: true, reason }`, or for `exactMath`,

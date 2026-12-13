@@ -25,7 +25,7 @@ export { INDEX_FORMAT_VERSION } from "./src/index_file.js";
 export { buildSuffixArray } from "./src/suffix_array.js";
 export { detokenize, keywords, tokenize, TOKENIZER_VERSION, tokenValues, } from "./src/tokenizer.js";
 export { evaluateMath, Fraction } from "./src/math.js";
-export { parseSynthSpec, synthesize } from "./src/synth.js";
+export { parseSynthSpec, synthesize, synthesizeOrRefuse } from "./src/synth.js";
 export { bunSubprocessRunner, extractCodeCandidates, verifyCode, } from "./src/code.js";
 export { bubblewrapRunner, sandboxExecRunner, selectCodeRunner, } from "./src/sandbox.js";
 export { extractHtmlText, fetchPages, isPrivateAddress } from "./src/web.js";

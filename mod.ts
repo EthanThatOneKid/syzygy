@@ -61,8 +61,8 @@ export {
 export type { Token } from "./src/tokenizer.ts";
 export { evaluateMath, Fraction } from "./src/math.ts";
 export type { MathResult } from "./src/math.ts";
-export { parseSynthSpec, synthesize } from "./src/synth.ts";
-export type { SynthExample, SynthResult } from "./src/synth.ts";
+export { parseSynthSpec, synthesize, synthesizeOrRefuse } from "./src/synth.ts";
+export type { SynthExample, SynthRefusal, SynthResult } from "./src/synth.ts";
 export {
   bunSubprocessRunner,
   extractCodeCandidates,

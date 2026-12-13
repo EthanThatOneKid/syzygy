@@ -109,6 +109,10 @@ bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
 # (xs) => xs.reduce((a, e) => a + e * e, 0)
 # verified against 2 examples
 
+# Examples that fit programs which disagree are refused, not guessed (exit 2)
+bun run start --synth "[1,2] -> 7; [3] -> 7"
+# ambiguous: 2 * sum(e) + 1 and -1 * sum(e) + 10 both fit, but give 11 and 5 for [5]. Add an example for [5].
+
 # Code chosen by execution: candidates are retrieved from the corpus and
 # run in an isolated subprocess until one passes every test
 bun run code --code "palindrome" \
@@ -200,14 +204,14 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 
 ### Lanes
 
-| Lane      | What it does                                                                               |
-| --------- | ------------------------------------------------------------------------------------------ |
-| Library   | Span decoding over your corpus, as above.                                                  |
-| Context   | Your prompt-side documents become a copy-boosted store.                                    |
-| Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.                         |
-| Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.                 |
-| Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins. |
-| Web       | Fetches the URLs you give it; their text becomes a copy-boosted store cited by URL.        |
+| Lane      | What it does                                                                                   |
+| --------- | ---------------------------------------------------------------------------------------------- |
+| Library   | Span decoding over your corpus, as above.                                                      |
+| Context   | Your prompt-side documents become a copy-boosted store.                                        |
+| Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.                             |
+| Synthesis | Enumerates programs that fit every example. Refuses if they disagree; else shows the simplest. |
+| Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins.     |
+| Web       | Fetches the URLs you give it; their text becomes a copy-boosted store cited by URL.            |
 
 By default the code lane is not a sandbox. It runs each candidate in a Bun
 subprocess with a temp working directory, no inherited secrets in its
@@ -611,8 +615,9 @@ copied load.
 - **It refuses instead of inventing** when the corpus doesn't cover a
   prompt.
 - **Exact where it counts.** Math is exact rational arithmetic ("29/21", not
-  1.38...). Synthesized programs fit every example given, and code is only
-  returned after it passes every test.
+  1.38...). Synthesized programs fit every example given, and examples that
+  don't decide the function are refused. Code is only returned after it
+  passes every test.
 - **Cheap and private.** No GPU, no API key, no weights to download, no
   dependencies in the core, and no network unless you pass URLs. Tens of thousands of tokens per
   second on one CPU core (see [Performance](#performance)).
@@ -657,7 +662,9 @@ copied load.
   See [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
 - **Narrow lanes.** Math has no variables or functions. Synthesis picks from
   a small fixed library of list-to-number programs (`sum(e)`, `max(e)`,
-  `first + last`, ...), so it can't find anything outside it. The code lane
+  `first + last`, ...), so it can't find anything outside it. Ambiguity is
+  checked on eight fixed probe inputs, so two programs that differ only
+  elsewhere still count as one. The code lane
   only finds functions that already exist in the corpus.
 
 ### Good fits
@@ -731,7 +738,9 @@ Syzygy combines old ideas. In rough historical order:
 - **Programming by example.** The synthesis lane follows enumerative
   programming by example, as in FlashFill
   ([Gulwani, 2011](https://doi.org/10.1145/1926385.1926423)): try programs
-  simplest first and keep one that fits every example.
+  simplest first and keep one that fits every example. Like FlashFill, it
+  asks for the output of an input that would tell fitting programs apart
+  instead of guessing.
 - **Eclipse 1.** Syzygy is a clean-room, open-source take on
   [Eclipse 1](https://failure.fail/), a hosted zero-weights language engine.
   Its public page describes infinity-gram span decoding over a suffix array,
@@ -774,7 +783,7 @@ pull request.
 | `continuation` | a prompt with one right answer continues with it             |      6/6 |
 | `refusal`      | uncovered prompts refuse, covered ones don't                 |      7/7 |
 | `math`         | exact answers, and rejection of anything not arithmetic      |    13/13 |
-| `synthesis`    | examples give the expected program, right on held-out inputs |    13/14 |
+| `synthesis`    | examples give the expected program, or refuse when ambiguous |    18/18 |
 | `agreement`    | how much of the source text greedy decoding reproduces       |    0.831 |
 
 **Agreement** is the quality score for continuations. Each prompt is the first
@@ -798,8 +807,6 @@ Preferring the longest match (#42) raised in-corpus agreement there from
 0.519 to 0.952 over 2,000 cases, with held-out refusal, repetition and
 throughput unchanged.
 
-The failing synthesis case is real: `[1,2] -> 7; [3] -> 7` was meant as
-`2 * sum(e) + 1`, but synthesis returns `-1 * sum(e) + 10`, which also fits.
 After a change that raises a score, run `bun run eval --update` and commit the
 new baseline. `--verbose` prints every case; `--json` prints the scores.
 

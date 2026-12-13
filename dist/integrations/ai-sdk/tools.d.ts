@@ -48,6 +48,15 @@ export type ExactMathOutput = {
     error: string;
 };
 export type SynthesizeFunctionOutput = Refusal | {
+    refused: true;
+    reason: "ambiguous";
+    /** Ask the user what this input should give. */
+    probe: number[];
+    alternatives: {
+        program: string;
+        output: number;
+    }[];
+} | {
     refused: false;
     program: string;
     code: string;
