@@ -36,4 +36,7 @@ export { bunSubprocessRunner, extractCodeCandidates, verifyCode, } from "./src/c
 export type { CodeCandidate, CodeRunner, CodeRunResult, CodeTest, VerifiedCode, } from "./src/code.ts";
 export { bubblewrapRunner, sandboxExecRunner, selectCodeRunner, } from "./src/sandbox.ts";
 export type { CodeRunnerKind, SelectCodeRunnerOptions, SelectedCodeRunner, } from "./src/sandbox.ts";
+export { extractHtmlText, fetchPages, isPrivateAddress } from "./src/web.ts";
+export type { AddressCheck, FetchPagesOptions, FetchPagesResult, WebErrorCode, WebPage, WebPageError, } from "./src/web.ts";
 export { createHandler } from "./src/server.ts";
+export type { HandlerOptions } from "./src/server.ts";

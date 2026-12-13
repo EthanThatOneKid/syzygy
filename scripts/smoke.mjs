@@ -10,6 +10,7 @@ import {
   createHandler,
   Engine,
   evaluateMath,
+  fetchPages,
   parseSynthSpec,
   selectCodeRunner,
   ShardedStore,
@@ -76,6 +77,21 @@ try {
 const handler = createHandler(engine);
 const health = await handler(new Request("http://x/health"));
 assert((await health.json()).ok === true, "createHandler /health failed");
+
+// The web lane over a fake fetch: no network. A public IP literal needs no
+// DNS; loopback is refused before any request.
+const fakeFetch = async () =>
+  new Response("The ferry leaves at noon.", {
+    headers: { "content-type": "text/plain" },
+  });
+const web = await fetchPages(
+  ["http://93.184.216.34/ferry", "http://127.0.0.1/"],
+  {
+    fetch: fakeFetch,
+  },
+);
+assert(web.pages[0]?.text === "The ferry leaves at noon.", "fetchPages text");
+assert(web.errors[0]?.code === "blocked-address", "loopback not blocked");
 
 const syzygy = createSyzygy({ engine });
 const result = await generateText({

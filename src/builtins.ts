@@ -13,15 +13,31 @@ type Fs = typeof import("node:fs");
 type FsPromises = typeof import("node:fs/promises");
 type Os = typeof import("node:os");
 type Path = typeof import("node:path");
+/** The one `node:dns/promises` function the web lane uses. */
+export interface DnsLookup {
+  lookup(
+    hostname: string,
+    options: { all: true; verbatim?: boolean },
+  ): Promise<{ address: string; family: number }[]>;
+}
 
-function builtin<T>(id: string, feature: string): T {
+function optionalBuiltin<T>(id: string): T | undefined {
   const host = globalThis as {
     process?: { getBuiltinModule?: (id: string) => unknown };
   };
-  const module =
-    typeof host.process?.getBuiltinModule === "function"
-      ? host.process.getBuiltinModule(id)
-      : undefined;
+  try {
+    const module =
+      typeof host.process?.getBuiltinModule === "function"
+        ? host.process.getBuiltinModule(id)
+        : undefined;
+    return (module ?? undefined) as T | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function builtin<T>(id: string, feature: string): T {
+  const module = optionalBuiltin<T>(id);
   if (module === undefined) {
     throw new Error(
       `${feature} needs ${id}, which this runtime does not provide (browsers and Cloudflare Workers without nodejs_compat do not).`,
@@ -43,3 +59,7 @@ export const nodeOs = (feature: string): Os => builtin<Os>("node:os", feature);
 /** `node:path`, or a clear error naming `feature`. */
 export const nodePath = (feature: string): Path =>
   builtin<Path>("node:path", feature);
+
+/** `node:dns/promises`, or undefined where the runtime has no resolver. */
+export const nodeDnsPromises = (): DnsLookup | undefined =>
+  optionalBuiltin<DnsLookup>("node:dns/promises");

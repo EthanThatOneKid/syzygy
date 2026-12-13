@@ -5,6 +5,7 @@ import {
   Engine,
   evaluateMath,
   extractCodeCandidates,
+  fetchPages,
   indexFilesIn,
   parseSynthSpec,
   ShardedStore,
@@ -26,7 +27,8 @@ Usage:
   bun run start --math "2/3 + 5/7"
   bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
   bun run code --code "palindrome" --test "isPalindrome('racecar') => true"
-  bun run serve [--port 8787] [--corpus DIR]
+  bun run start --prompt "The tide comes in" --url https://example.com/tides
+  bun run serve [--port 8787] [--corpus DIR] [--allow-web]
 
 Generate options:
   --corpus DIR       Directory of .md/.txt/.ts/.js/.py documents
@@ -42,6 +44,11 @@ Generate options:
   --verify           With --mmap, still check each file's checksum
   --prompt TEXT      Prompt to continue from the corpus
   --context FILE     Extra document indexed as the copy-boosted context store
+  --url URL          Fetch a page (http/https, text/html or text/plain) into
+                     the copy-boosted web store; repeatable, up to 10. Spans
+                     cite the URL. Private, loopback and link-local
+                     addresses are refused unless --allow-private
+  --allow-private    Let --url (and --allow-web) fetch private addresses
   --max-tokens N     Maximum tokens to emit (default 80)
   --temperature N    0 = greedy (default); above 0 samples spans
   --seed N           Sampling seed (default 1)
@@ -52,6 +59,10 @@ Lanes:
   --synth SPEC       "[1,2,3] -> 14; [4,5] -> 41" — verified program synthesis
   --code QUERY       Retrieve code candidates matching QUERY and verify them
   --test EXPR        "call => expected-json", repeatable, used with --code
+
+Server:
+  --allow-web        Let POST /generate fetch the "urls" it is given. Off by
+                     default; private addresses stay blocked
 
 Exit code 2 means the engine refused: the corpus does not cover the
 prompt, no program fit the examples, or no code candidate passed.
@@ -66,6 +77,9 @@ interface Args {
   verify?: boolean;
   prompt?: string;
   context?: string;
+  urls: string[];
+  allowPrivate: boolean;
+  allowWeb: boolean;
   maxTokens?: number;
   temperature?: number;
   seed?: number;
@@ -82,6 +96,9 @@ interface Args {
 function parseArgs(argv: string[]): Args {
   const args: Args = {
     index: [],
+    urls: [],
+    allowPrivate: false,
+    allowWeb: false,
     mmap: false,
     json: false,
     tests: [],
@@ -120,6 +137,15 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--context":
         args.context = value();
+        break;
+      case "--url":
+        args.urls.push(value());
+        break;
+      case "--allow-private":
+        args.allowPrivate = true;
+        break;
+      case "--allow-web":
+        args.allowWeb = true;
         break;
       case "--max-tokens":
         args.maxTokens = Number(value());
@@ -320,7 +346,16 @@ async function main(): Promise<number> {
     console.log(
       `syzygy serving ${engine.tokenCount} tokens on http://localhost:${args.port}`,
     );
-    Bun.serve({ port: args.port, fetch: createHandler(engine) });
+    const web = args.allowWeb
+      ? { blockPrivateAddresses: !args.allowPrivate }
+      : undefined;
+    if (web) {
+      console.log(
+        `web lane on: POST /generate fetches "urls"` +
+          (args.allowPrivate ? ", private addresses included" : ""),
+      );
+    }
+    Bun.serve({ port: args.port, fetch: createHandler(engine, { web }) });
     await new Promise(() => {});
     return 0;
   }
@@ -338,15 +373,37 @@ async function main(): Promise<number> {
         },
       ]
     : undefined;
+  let web: Awaited<ReturnType<typeof fetchPages>> | undefined;
+  if (args.urls.length > 0) {
+    web = await fetchPages(args.urls, {
+      blockPrivateAddresses: !args.allowPrivate,
+    });
+    for (const error of web.errors) {
+      console.error(`skipped ${error.url}: ${error.message}`);
+    }
+    if (web.pages.length === 0) {
+      console.error("no --url could be fetched");
+      return 1;
+    }
+  }
   const result = engine.generate(args.prompt, {
     contextDocuments,
+    webDocuments: web?.documents,
     maxTokens: args.maxTokens,
     temperature: args.temperature,
     seed: args.seed,
   });
 
   if (args.json) {
-    console.log(JSON.stringify(result, null, 2));
+    console.log(
+      JSON.stringify(
+        web
+          ? { ...result, web: { pages: web.pages, errors: web.errors } }
+          : result,
+        null,
+        2,
+      ),
+    );
   } else if (result.refused) {
     console.error(
       "refused: the corpus does not cover this prompt, and syzygy does not invent text",

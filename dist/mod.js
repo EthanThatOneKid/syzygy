@@ -28,4 +28,5 @@ export { evaluateMath, Fraction } from "./src/math.js";
 export { parseSynthSpec, synthesize } from "./src/synth.js";
 export { bunSubprocessRunner, extractCodeCandidates, verifyCode, } from "./src/code.js";
 export { bubblewrapRunner, sandboxExecRunner, selectCodeRunner, } from "./src/sandbox.js";
+export { extractHtmlText, fetchPages, isPrivateAddress } from "./src/web.js";
 export { createHandler } from "./src/server.js";

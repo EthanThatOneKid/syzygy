@@ -23,7 +23,7 @@ export interface HeadScores {
   frequency: number;
   /** Overlap between the span and the prompt's content words. */
   relevance: number;
-  /** 1 when the span comes from caller-supplied context, else 0. */
+  /** 1 when the span comes from caller-supplied context or web pages. */
   copy: number;
   /** Penalty for repeating spans or token trigrams already emitted. */
   antiLoop: number;
@@ -81,6 +81,12 @@ export interface GenerateOptions {
    * document as their source.
    */
   contextDocuments?: SourceDocument[];
+  /**
+   * Fetched web pages (from `fetchPages`) indexed on the fly as the "web"
+   * store. Like context, they get the copy head's boost; spans cite the
+   * page's URL and offsets into its extracted text.
+   */
+  webDocuments?: SourceDocument[];
 }
 
 export interface GenerateResult {
@@ -128,9 +134,14 @@ export class Engine {
     const weights = { ...DEFAULT_WEIGHTS, ...options.weights };
     const random = mulberry32(options.seed ?? 1);
 
-    const stores = options.contextDocuments?.length
-      ? [new Store("context", options.contextDocuments), ...this.stores]
-      : this.stores;
+    const stores: SpanSearch[] = [];
+    if (options.contextDocuments?.length) {
+      stores.push(new Store("context", options.contextDocuments));
+    }
+    if (options.webDocuments?.length) {
+      stores.push(new Store("web", options.webDocuments));
+    }
+    stores.push(...this.stores);
 
     const promptKeywords = keywords(prompt);
     const context = tokenValues(prompt);
@@ -284,7 +295,10 @@ function scoreHeads(
       ? 0
       : overlap / Math.sqrt(candidate.values.length);
 
-  const copy = candidate.source.store === "context" ? 1 : 0;
+  const copy =
+    candidate.source.store === "context" || candidate.source.store === "web"
+      ? 1
+      : 0;
 
   let antiLoop = 0;
   if (emittedSpanKeys.has(candidate.values.join(""))) {

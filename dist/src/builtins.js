@@ -8,11 +8,20 @@
  * signatures, and it is not an import, so bundlers have nothing to resolve.
  * Node 22.3+ (and 20.16+), Bun and Deno provide it.
  */
-function builtin(id, feature) {
+function optionalBuiltin(id) {
     const host = globalThis;
-    const module = typeof host.process?.getBuiltinModule === "function"
-        ? host.process.getBuiltinModule(id)
-        : undefined;
+    try {
+        const module = typeof host.process?.getBuiltinModule === "function"
+            ? host.process.getBuiltinModule(id)
+            : undefined;
+        return (module ?? undefined);
+    }
+    catch {
+        return undefined;
+    }
+}
+function builtin(id, feature) {
+    const module = optionalBuiltin(id);
     if (module === undefined) {
         throw new Error(`${feature} needs ${id}, which this runtime does not provide (browsers and Cloudflare Workers without nodejs_compat do not).`);
     }
@@ -26,3 +35,5 @@ export const nodeFsPromises = (feature) => builtin("node:fs/promises", feature);
 export const nodeOs = (feature) => builtin("node:os", feature);
 /** `node:path`, or a clear error naming `feature`. */
 export const nodePath = (feature) => builtin("node:path", feature);
+/** `node:dns/promises`, or undefined where the runtime has no resolver. */
+export const nodeDnsPromises = () => optionalBuiltin("node:dns/promises");

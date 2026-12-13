@@ -15,7 +15,7 @@ export interface HeadScores {
     frequency: number;
     /** Overlap between the span and the prompt's content words. */
     relevance: number;
-    /** 1 when the span comes from caller-supplied context, else 0. */
+    /** 1 when the span comes from caller-supplied context or web pages. */
     copy: number;
     /** Penalty for repeating spans or token trigrams already emitted. */
     antiLoop: number;
@@ -61,6 +61,12 @@ export interface GenerateOptions {
      * document as their source.
      */
     contextDocuments?: SourceDocument[];
+    /**
+     * Fetched web pages (from `fetchPages`) indexed on the fly as the "web"
+     * store. Like context, they get the copy head's boost; spans cite the
+     * page's URL and offsets into its extracted text.
+     */
+    webDocuments?: SourceDocument[];
 }
 export interface GenerateResult {
     text: string;

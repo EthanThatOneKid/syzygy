@@ -7,6 +7,7 @@ import {
   createHandler,
   Engine,
   evaluateMath,
+  fetchPages,
   parseSynthSpec,
   selectCodeRunner,
   ShardedStore,
@@ -55,6 +56,40 @@ export async function smoke() {
     }),
   );
   assertCited((await generated.json()).spans, (s) => s.source, "/generate");
+
+  // The web lane, over a fake fetch so no network is needed. The fake
+  // builds a Request from the init syzygy passes, so a runtime that rejects
+  // a field in it (Workers and `credentials`) fails here.
+  const fakeFetch = async (url, init) => {
+    new Request(url, init);
+    return new Response(
+      "<title>Ferry</title><p>The ferry leaves at noon.</p>",
+      {
+        headers: { "content-type": "text/html" },
+      },
+    );
+  };
+  const web = await fetchPages(["https://example.com/ferry"], {
+    fetch: fakeFetch,
+  });
+  const page = web.pages[0];
+  assert(page?.text === "The ferry leaves at noon.", "fetchPages text");
+  // No resolver here: only IP literals and localhost are checked.
+  assert(page.addressCheck === "hostname", "fetchPages addressCheck");
+  const fromWeb = engine.generate("The ferry leaves", {
+    webDocuments: web.documents,
+  });
+  assert(
+    fromWeb.spans.length > 0 &&
+      fromWeb.spans.every(
+        (s) =>
+          s.source.document === page.finalUrl &&
+          page.text.slice(s.source.start, s.source.end) === s.quote,
+      ),
+    "web spans must cite the page",
+  );
+  const blocked = await fetchPages(["http://127.0.0.1/"], { fetch: fakeFetch });
+  assert(blocked.errors[0]?.code === "blocked-address", "loopback not blocked");
 
   const result = await generateText({
     model: createSyzygy({ engine })(),

@@ -96,6 +96,13 @@ original text written for this project.
   `$HOME` under the sandbox, and skip with the reason when no sandbox is
   available.
 
+- **Web: given URLs, no search.** Eclipse claims live web retrieval. Syzygy
+  fetches only URLs the caller names, because a search engine would be a
+  dependency and a ranking it cannot cite. Fetched pages become a temporary
+  "web" store with the same provenance as any other: the document id is the
+  page's final URL, and offsets point into the extracted text the caller
+  gets back.
+
 ## Mechanics
 
 ### Tokenization
@@ -280,6 +287,24 @@ a diversity term is the obvious next step for prose.
   alternating sums, …) plus affine fits `a·f(xs) + b`, simplest first, verified
   against every example. Single-expression functions over integer lists, same
   stated limit as the original.
+- **Web** — `fetchPages` (`src/web.ts`) fetches each URL with the standard
+  `fetch`, so it runs on every runtime. It follows redirects itself
+  (`redirect: "manual"`) so it can count them and check each hop's scheme
+  and address, reads the body through a byte counter so a missing or false
+  `content-length` cannot get past the size limit, and decodes with the
+  header's charset, else a `<meta charset>`, else UTF-8. HTML goes through a
+  small extractor: a linear scan over tags (quoted attributes respected, an
+  unterminated quote ends the document rather than causing a rescan) that
+  drops raw-text elements (`script`, `style`, `title`, ...) and skipped
+  subtrees (`head`, `nav`, `svg`, `template`, ...), turns block elements
+  into paragraph breaks, collapses whitespace outside `<pre>`, and decodes
+  numeric and common named entities. The text it returns is the document's
+  text, so `page.text.slice(start, end)` reproduces each quote. Its limits
+  are honest ones: no CSS, no JavaScript, no boilerplate detection beyond
+  `<nav>`, and no repair of misnested markup.
+  The pages are indexed per request as the "web" store, which gets the copy
+  head like context. They are not saved: the store lives for one
+  `generate` call.
 - **Code** — fenced blocks and bare function declarations extracted from corpus
   documents, ranked by keyword overlap (camelCase-aware), then executed against caller-supplied tests in an isolated subprocess. First full pass wins; the number
   rejected first is reported.
@@ -309,6 +334,19 @@ Bun and Deno have it.
   read your files; on Windows there is no sandbox runner.
 - The HTTP API has no authentication. It is a local tool; put it behind
   something before exposing it.
+- The web lane makes requests to URLs the caller chooses. It is off unless
+  the caller passes URLs, and off on the server unless started with
+  `--allow-web`. Each fetch is limited: http(s) only, no credentials, no
+  cookies or referrer, 2 MiB, 10 s, 5 redirects, text types only. The main
+  risk is server-side request forgery: a caller makes the server fetch an
+  internal address, such as a cloud metadata endpoint. By default every hop
+  is checked against private, loopback, link-local, CGNAT, multicast and
+  reserved ranges, IPv4 inside IPv6 included. Where the runtime cannot
+  resolve names (browsers, Workers), only IP literals and `localhost` are
+  caught, and each page's `addressCheck` says which check ran. The check and
+  the fetch each resolve the name, so DNS rebinding can slip between them;
+  a public deployment still needs an egress firewall.
+- Fetched text is corpus text: data, copied and cited, never executed.
 
 ## Evaluation plan
 
