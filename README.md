@@ -49,6 +49,18 @@ bun run start --prompt "The lighthouse keeper writes" \
 Caller-supplied context is indexed on the fly as its own store, and spans copied
 from it are boosted and cited as `context:<file>`.
 
+Index a large corpus once and load it on later runs, with no re-tokenizing or
+re-sorting:
+
+```sh
+bun run start --corpus ~/notes --save-index notes.syz
+bun run start --index notes.syz --prompt "The lighthouse keeper writes"
+```
+
+The file keeps the exact text it was built from, so citations stay correct even
+if the folder changes. A file from another format or tokenizer version, or a
+truncated or corrupt one, is rejected with an error.
+
 The other lanes:
 
 ```sh
@@ -167,6 +179,18 @@ Options include:
 - `minMatch`/`maxMatch` for the backoff window (`maxMatch` defaults to 24).
 - `spanTokens`, the longest span in tokens (default 12).
 - `weights` for the heads, and `contextDocuments`.
+
+Save a store and load it later instead of rebuilding it:
+
+```ts
+import { Engine, Store } from "./mod.ts";
+
+await new Store("corpus", documents).save("corpus.syz");
+const engine = new Engine([await Store.load("corpus.syz")]);
+```
+
+`store.toBytes()` and `Store.fromBytes(bytes)` do the same without a file. A
+loaded store gives the same results as a freshly built one.
 
 ## Vercel AI SDK
 

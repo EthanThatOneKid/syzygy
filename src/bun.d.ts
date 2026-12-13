@@ -41,6 +41,7 @@ declare module "bun:test" {
 declare module "node:fs/promises" {
   export function mkdtemp(prefix: string): Promise<string>;
   export function readFile(path: string, encoding: "utf8"): Promise<string>;
+  export function readFile(path: string): Promise<Uint8Array>;
   export function readdir(
     path: string,
     options: { withFileTypes: true },
@@ -49,7 +50,10 @@ declare module "node:fs/promises" {
     path: string,
     options?: { recursive?: boolean; force?: boolean },
   ): Promise<void>;
-  export function writeFile(path: string, data: string): Promise<void>;
+  export function writeFile(
+    path: string,
+    data: string | Uint8Array,
+  ): Promise<void>;
 }
 
 declare module "node:os" {

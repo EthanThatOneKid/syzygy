@@ -6,11 +6,14 @@
  * Indexes every .md/.txt file under CORPUS_DIR (default: examples/corpus),
  * then continues 50 prompts drawn from the corpus itself (six-token windows,
  * so every prompt is covered) for up to 200 tokens each, greedy and sampled.
- * Tokens are Syzygy tokens: words and single punctuation marks.
+ * Tokens are Syzygy tokens: words and single punctuation marks. It also
+ * saves the index to a temp file and loads it back; generation runs on the
+ * loaded index, so its output digests match a freshly built one.
  */
-import { readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Engine, tokenize } from "../mod.ts";
+import { Engine, Store, tokenize } from "../mod.ts";
 
 const root = process.argv[2] ?? "examples/corpus";
 const maxFiles = Number(process.argv[3] ?? Infinity);
@@ -34,11 +37,30 @@ const docs = await Promise.all(
 );
 
 let start = performance.now();
-const engine = Engine.fromDocuments(docs);
+const built = Engine.fromDocuments(docs);
 const buildSeconds = (performance.now() - start) / 1000;
 console.log(
-  `${docs.length} docs, ${engine.tokenCount.toLocaleString()} tokens, ` +
+  `${docs.length} docs, ${built.tokenCount.toLocaleString()} tokens, ` +
     `index built in ${buildSeconds.toFixed(2)}s`,
+);
+
+const dir = await mkdtemp(join(tmpdir(), "syzygy-bench-"));
+const indexPath = join(dir, "corpus.syz");
+start = performance.now();
+await built.stores[0].save(indexPath);
+const saveSeconds = (performance.now() - start) / 1000;
+start = performance.now();
+const engine = new Engine([await Store.load(indexPath)]);
+const loadSeconds = (performance.now() - start) / 1000;
+const bytes = built.stores[0].toBytes().length;
+const size =
+  bytes < 1e6
+    ? `${(bytes / 1e3).toFixed(0)} KB`
+    : `${(bytes / 1e6).toFixed(1)} MB`;
+await rm(dir, { recursive: true, force: true });
+console.log(
+  `  index file ${size}, saved in ${saveSeconds.toFixed(2)}s, ` +
+    `loaded in ${loadSeconds.toFixed(2)}s`,
 );
 
 // Deterministic prompt sampling so runs are comparable.
