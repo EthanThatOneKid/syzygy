@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Syzygy: spans and their sources</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Syzygy</h1>
+      <p>
+        Every span of output is copied from a document. Pick a span to see where
+        it came from.
+      </p>
+    </header>
+    <main>
+      <form id="controls" aria-label="Generate">
+        <label for="prompt">Prompt</label>
+        <textarea id="prompt" rows="2" required>
+The tide comes in over</textarea>
+
+        <details id="context-box">
+          <summary>Context (optional)</summary>
+          <label for="context" class="sr-only">Context document</label>
+          <textarea
+            id="context"
+            rows="4"
+            placeholder="Text the output may copy from. Spans from here are boosted and cited as context."
+          ></textarea>
+        </details>
+
+        <div class="row">
+          <label
+            >Max tokens
+            <input id="max-tokens" type="number" min="1" max="500" value="40"
+          /></label>
+          <label
+            >Temperature
+            <input
+              id="temperature"
+              type="number"
+              min="0"
+              max="5"
+              step="0.1"
+              value="0"
+          /></label>
+          <label
+            >Seed <input id="seed" type="number" step="1" value="1"
+          /></label>
+        </div>
+
+        <button type="submit" id="generate">Generate</button>
+
+        <fieldset id="corpus">
+          <legend>Corpus</legend>
+          <p id="corpus-summary" aria-live="polite"></p>
+          <div class="row">
+            <label class="file"
+              >Add files
+              <input id="files" type="file" multiple accept=".md,.txt,text/*"
+            /></label>
+            <button type="button" id="reset-corpus">Use examples</button>
+          </div>
+          <details>
+            <summary>Paste a document</summary>
+            <label for="paste-name">Name</label>
+            <input id="paste-name" type="text" value="pasted.md" />
+            <label for="paste-text">Text</label>
+            <textarea id="paste-text" rows="4"></textarea>
+            <button type="button" id="paste-add">Add to corpus</button>
+          </details>
+          <p class="hint">Or drop text files anywhere on the page.</p>
+        </fieldset>
+      </form>
+
+      <section id="output-pane" aria-labelledby="output-heading">
+        <h2 id="output-heading">Output</h2>
+        <p id="status" role="status"></p>
+        <p id="output" aria-describedby="output-help"></p>
+        <p id="output-help" class="hint">
+          Tab or arrow keys move between spans. Hover, click or focus a span to
+          show its source.
+        </p>
+        <div id="details" aria-live="polite"></div>
+      </section>
+
+      <section id="source-pane" aria-labelledby="source-heading">
+        <h2 id="source-heading">Source <span id="source-name"></span></h2>
+        <pre id="source" tabindex="0" aria-label="Source document"></pre>
+      </section>
+    </main>
+    <script type="module" src="./app.ts"></script>
+  </body>
+</html>

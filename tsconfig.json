@@ -10,5 +10,5 @@
     "types": [],
     "allowImportingTsExtensions": true
   },
-  "include": ["mod.ts", "src", "tests", "bench", "eval", "experiments"]
+  "include": ["mod.ts", "src", "tests", "bench", "eval", "experiments", "web"]
 }
