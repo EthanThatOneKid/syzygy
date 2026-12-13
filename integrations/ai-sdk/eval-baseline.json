@@ -1,0 +1,53 @@
+{
+  "original": {
+    "schema only": {
+      "right": 31,
+      "wrong": 1,
+      "outOfScope": 0
+    },
+    "schema + aliases": {
+      "right": 36,
+      "wrong": 1,
+      "outOfScope": 0
+    },
+    "schema + aliases + examples": {
+      "right": 36,
+      "wrong": 1,
+      "outOfScope": 0
+    }
+  },
+  "holdout": {
+    "schema only": {
+      "right": 29,
+      "wrong": 1,
+      "outOfScope": 0
+    },
+    "schema + aliases": {
+      "right": 33,
+      "wrong": 1,
+      "outOfScope": 0
+    },
+    "schema + aliases + examples": {
+      "right": 33,
+      "wrong": 1,
+      "outOfScope": 0
+    }
+  },
+  "multi": {
+    "schema only": {
+      "right": 12,
+      "wrong": 1,
+      "outOfScope": 1
+    },
+    "schema + aliases": {
+      "right": 21,
+      "wrong": 0,
+      "outOfScope": 1
+    },
+    "schema + aliases + examples": {
+      "right": 21,
+      "wrong": 0,
+      "outOfScope": 1
+    }
+  }
+}

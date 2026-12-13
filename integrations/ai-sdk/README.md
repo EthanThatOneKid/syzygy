@@ -263,6 +263,11 @@ requests.
   exceptions. One bug fix in the words-to-symbols rules came from its
   misses. The search phrasings were written after its misses had been seen.
 
+The eval fails when scores drop. It exits 1 if any set and setup has fewer
+right calls, or more wrong or out-of-scope calls, than
+[`eval-baseline.json`](eval-baseline.json). CI runs it. If a drop is an
+intended trade-off, run `bun run eval --update` and commit the new baseline.
+
 The first two columns count requests with the right tool and arguments. A
 wrong call has the wrong tool or wrong arguments.
 
@@ -528,7 +533,7 @@ bun install
 bun test                 # no API key needed
 bun check
 bun run example:model    # syzygy as the model; no API key
-bun run eval             # tool calling: two sets of 50, the multi set, three setups
+bun run eval             # tool calling: two sets of 50, the multi set, three setups; fails below the baseline
 AI_GATEWAY_API_KEY=... bun run example   # a real LLM calls syzygy's tools
 ```
 
