@@ -16,6 +16,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
+      # Lets the code lane's bubblewrap sandbox tests run instead of skip.
+      - run: sudo apt-get install -y bubblewrap
       - run: bun test
       - run: bun check
       - name: Format check
