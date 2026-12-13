@@ -1,9 +1,12 @@
 /**
  * Syzygy as a Vercel AI SDK model (LanguageModelV4).
  *
- * - A call turn (the last message is from the user) routes to one of the
- *   tools passed in, when one fits, and emits a tool call. Otherwise it
+ * - A call turn (the last message is from the user) routes to the tools
+ *   passed in and emits a tool call when one fits. A request with several
+ *   asks gets one call per ask in the same step (plan.ts). Otherwise it
  *   continues the request from the corpus.
+ * - A chained turn (tool results follow, and a part of the request waits for
+ *   one of them) routes that part with a value copied from the result.
  * - An answer turn (tool results follow the last user message) answers by
  *   copying from the tool results through answer strategies and templates
  *   (answers.ts), cited as `tool:<name>`, `input:<name>` and `template:<name>`.
@@ -37,7 +40,14 @@ import {
   canonicalJson,
   DEFAULT_ANSWER_STRATEGIES,
 } from "./answers.ts";
-import { type RouteStage, routeToolCall, type ToolParser } from "./router.ts";
+import { chainCall, type PlanPart, planCalls } from "./plan.ts";
+import {
+  type RouteOptions,
+  type RoutedCall,
+  type RouteStage,
+  routeToolCall,
+  type ToolParser,
+} from "./router.ts";
 
 export type SyzygyProviderSettings = {
   engine: Engine;
@@ -150,7 +160,7 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
 
   #answerTurn(
     request: string,
-    toolResults: ToolResultDoc[],
+    toolResults: (ToolResultDoc & { request?: string })[],
     options: LanguageModelV4CallOptions,
     inputTokens: number,
     warnings: SharedV4Warning[],
@@ -162,7 +172,7 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
     for (const result of toolResults) {
       if (text) text += "\n";
       const { strategy, parts } = this.#answerParts(
-        request,
+        result.request ?? request,
         result,
         options,
         documents,
@@ -255,61 +265,152 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
     return answered;
   }
 
+  /** A step of tool calls, with each call's routing in the metadata. */
+  #callTurn(
+    calls: { call: RoutedCall; part?: PlanPart }[],
+    raw: string,
+    inputTokens: number,
+    warnings: SharedV4Warning[],
+    extra: JSONObject = {},
+  ): Turn {
+    const ids = calls.map(() => `call_${crypto.randomUUID()}`);
+    const routing = (call: RoutedCall) => ({
+      method: call.method,
+      score: call.score,
+      arguments: call.arguments,
+      ...(call.example ? { example: call.example } : {}),
+    });
+    return {
+      content: calls.map(({ call }, i) => ({
+        type: "tool-call",
+        toolCallId: ids[i],
+        toolName: call.toolName,
+        input: JSON.stringify(call.input),
+      })),
+      finishReason: { unified: "tool-calls", raw },
+      usage: usage(inputTokens, 0),
+      providerMetadata: {
+        syzygy: {
+          // The first call's routing, as before #13; every call is in `calls`.
+          ...routing(calls[0].call),
+          calls: calls.map(({ call, part }, i) => ({
+            toolCallId: ids[i],
+            toolName: call.toolName,
+            ...routing(call),
+            ...(part ? { part: { start: part.start, end: part.end } } : {}),
+          })),
+          ...extra,
+        },
+      },
+      warnings,
+    };
+  }
+
   #turn(options: LanguageModelV4CallOptions): Turn {
     const warnings = unsupportedSettings(options);
-    const { request, context, toolResults, nonText } = readPrompt(options);
+    const { request, context, toolResults, steps, nonText } =
+      readPrompt(options);
     if (nonText)
       warnings.push({ type: "unsupported", feature: "non-text message parts" });
     const inputTokens = tokenize(request).length;
-
-    // Answer turn: copy the answer from the tool results.
-    if (toolResults.length > 0) {
-      return this.#answerTurn(
-        request,
-        toolResults,
-        options,
-        inputTokens,
-        warnings,
-      );
-    }
-
-    // Call turn: route to a tool when one fits.
     const tools = (options.tools ?? []).filter(
       (t): t is LanguageModelV4FunctionTool => t.type === "function",
     );
+    const choice = options.toolChoice ?? { type: "auto" };
+    const canCall = tools.length > 0 && choice.type !== "none";
+    const routeOptions: RouteOptions = {
+      engine: this.#settings.engine,
+      toolParsers: this.#settings.toolParsers,
+      routeStages: this.#settings.routeStages,
+      onlyTool: choice.type === "tool" ? choice.toolName : undefined,
+    };
+
+    // After tool results: make the next chained call, or answer from them.
+    if (toolResults.length > 0) {
+      const plan = canCall ? planCalls(request, tools, routeOptions) : null;
+      const done = plan && followPlan(plan, steps);
+      if (!plan || !done) {
+        return this.#answerTurn(
+          request,
+          toolResults,
+          options,
+          inputTokens,
+          warnings,
+        );
+      }
+      const waiting = plan.findIndex((_, i) => !done.has(i));
+      const earlier =
+        waiting > 0
+          ? toolResults.find((r) => r.toolCallId === done.get(waiting - 1))
+          : undefined;
+      if (earlier?.output.type === "json") {
+        const call = chainCall(
+          request,
+          plan[waiting],
+          {
+            id: earlier.id,
+            toolName: earlier.toolName,
+            output: earlier.output.value,
+          },
+          tools,
+          routeOptions,
+        );
+        if (call) {
+          return this.#callTurn(
+            [{ call, part: plan[waiting] }],
+            "chained",
+            inputTokens,
+            warnings,
+            {
+              documents: {
+                [earlier.id]: canonicalJson(earlier.output.value).text,
+              },
+            },
+          );
+        }
+      }
+      // Answer each part from its own result, in request order.
+      const partOf = new Map([...done].map(([i, id]) => [id, i]));
+      const ordered = toolResults
+        .map((r) => ({ ...r, index: partOf.get(r.toolCallId) ?? plan.length }))
+        .sort((a, b) => a.index - b.index)
+        .map(({ index, ...r }) => ({ ...r, request: plan[index]?.text }));
+      return this.#answerTurn(request, ordered, options, inputTokens, warnings);
+    }
+
+    // Call turn: one call per ask when the request splits, else one call.
     if (tools.length !== (options.tools ?? []).length) {
       warnings.push({ type: "unsupported", feature: "provider-defined tools" });
     }
-    const choice = options.toolChoice ?? { type: "auto" };
-    if (tools.length > 0 && choice.type !== "none") {
-      const routed = routeToolCall(request, tools, {
-        engine: this.#settings.engine,
-        toolParsers: this.#settings.toolParsers,
-        routeStages: this.#settings.routeStages,
-        onlyTool: choice.type === "tool" ? choice.toolName : undefined,
-      });
-      if (routed) {
-        return {
-          content: [
-            {
-              type: "tool-call",
-              toolCallId: `call_${crypto.randomUUID()}`,
-              toolName: routed.toolName,
-              input: JSON.stringify(routed.input),
-            },
-          ],
-          finishReason: { unified: "tool-calls", raw: routed.method },
-          usage: usage(inputTokens, 0),
-          providerMetadata: {
-            syzygy: {
-              method: routed.method,
-              score: routed.score,
-              arguments: routed.arguments,
-              ...(routed.example ? { example: routed.example } : {}),
-            },
-          },
+    if (canCall) {
+      const plan = planCalls(request, tools, routeOptions);
+      if (plan) {
+        const calls = plan.flatMap((part) =>
+          part.call ? [{ call: part.call, part }] : [],
+        );
+        const waiting = plan
+          .filter((part) => part.reference)
+          .map((part) => ({
+            start: part.start,
+            end: part.end,
+            reference: part.reference!,
+          }));
+        return this.#callTurn(
+          calls,
+          calls.length > 1 ? "parallel" : calls[0].call.method,
+          inputTokens,
           warnings,
-        };
+          waiting.length ? { waiting } : {},
+        );
+      }
+      const routed = routeToolCall(request, tools, routeOptions);
+      if (routed) {
+        return this.#callTurn(
+          [{ call: routed }],
+          routed.method,
+          inputTokens,
+          warnings,
+        );
       }
       if (choice.type === "required" || choice.type === "tool") {
         return refusal("no-tool-fits", inputTokens, warnings);
@@ -376,6 +477,7 @@ export class SyzygyLanguageModel implements LanguageModelV4 {
 
 type ToolResultDoc = {
   id: string;
+  toolCallId: string;
   toolName: string;
   output: LanguageModelV4ToolResultOutput;
   /** The call's input, from the assistant's tool-call part. */
@@ -391,6 +493,8 @@ function readPrompt(options: LanguageModelV4CallOptions): {
   request: string;
   context: SourceDocument[];
   toolResults: ToolResultDoc[];
+  /** The tool calls of each assistant step after the request. */
+  steps: { toolCallId: string; toolName: string }[][];
   nonText: boolean;
 } {
   const prompt = options.prompt;
@@ -415,6 +519,16 @@ function readPrompt(options: LanguageModelV4CallOptions): {
       if (part.type === "tool-call")
         callInputs.set(part.toolCallId, part.input);
   }
+  const steps: { toolCallId: string; toolName: string }[][] = [];
+  prompt.forEach((message, i) => {
+    if (message.role !== "assistant" || i < last) return;
+    const calls = message.content.flatMap((part) =>
+      part.type === "tool-call"
+        ? [{ toolCallId: part.toolCallId, toolName: part.toolName }]
+        : [],
+    );
+    if (calls.length) steps.push(calls);
+  });
   let request = "";
   let nonText = false;
   prompt.forEach((message, i) => {
@@ -428,6 +542,7 @@ function readPrompt(options: LanguageModelV4CallOptions): {
           if (part.type === "tool-result") {
             toolResults.push({
               id: uniqueId(`tool:${part.toolName}`),
+              toolCallId: part.toolCallId,
               toolName: part.toolName,
               output: part.output,
               input: callInputs.get(part.toolCallId),
@@ -447,7 +562,34 @@ function readPrompt(options: LanguageModelV4CallOptions): {
     else if (i < last && text)
       context.push({ id: `${message.role}-${i}`, text });
   });
-  return { request, context, toolResults, nonText };
+  return { request, context, toolResults, steps, nonText };
+}
+
+/**
+ * Which part each earlier step's call belongs to, by part index. The first
+ * step holds the parts with their own calls, in order; each later step holds
+ * one waiting part's call. Null when the steps don't follow the plan, such as
+ * calls another model made.
+ */
+function followPlan(
+  plan: PlanPart[],
+  steps: { toolCallId: string; toolName: string }[][],
+): Map<number, string> | null {
+  const own = plan.flatMap((part, i) => (part.call ? [i] : []));
+  const waiting = plan.flatMap((part, i) => (part.call ? [] : [i]));
+  const [first, ...chained] = steps;
+  if (!first || first.length !== own.length) return null;
+  if (chained.length > waiting.length) return null;
+  const done = new Map<number, string>();
+  for (const [k, i] of own.entries()) {
+    if (first[k].toolName !== plan[i].call!.toolName) return null;
+    done.set(i, first[k].toolCallId);
+  }
+  for (const [k, step] of chained.entries()) {
+    if (step.length !== 1) return null;
+    done.set(waiting[k], step[0].toolCallId);
+  }
+  return done;
 }
 
 /** A tool result as plain text: its `text` field, a string, or key: value lines. */

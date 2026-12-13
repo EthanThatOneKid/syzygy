@@ -316,9 +316,8 @@ await generateText({ model: syzygy(), prompt: "The tide comes in over" });
 // → "the dark rocks and lifts the boats in the harbor.", cited as corpus:tides.md
 ```
 
-Give it your own tools, and it calls them like any model would. It makes one
-call per turn, so allow two steps: one to call the tool, one to answer from
-its result.
+Give it your own tools, and it calls them like any model would. Allow two
+steps: one to call the tool, one to answer from its result.
 
 ```ts
 const weather = tool({
@@ -365,6 +364,13 @@ They also work with syzygy as the model: "what is 2/3 + 5/7?" calls
 little differently from yours; see
 [Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
 
+A request with several asks gets several calls. "convert 10 km to miles and
+what is 2/3 + 5/7" makes both calls in one step. "what is 2/3 + 5/7, then
+convert it from km to miles" chains: the second call copies the first
+result's value and cites it. Syzygy splits only at clear separators and only
+when every part routes; otherwise it makes one call, as before. See
+[Several asks](integrations/ai-sdk#several-asks).
+
 ### How well syzygy calls tools
 
 As the model, on a hold-out set of 50
@@ -376,6 +382,10 @@ requests (with unit abbreviations declared as aliases):
 | reworded                      | 13/24 right; the rest mostly no call |
 | out of scope                  | 6/6 got no call                      |
 | any request                   | 1 wrong call in 44                   |
+
+On 24 multi-call requests (with aliases), it got 10/10 parallel and 5/5
+chained requests right and split none of the 6 that must stay one call. That
+set was written with the feature, so it is a check, not a hold-out score.
 
 The author wrote both small test sets. The last gains came from phrasings
 added after the hold-out set had been seen; the integration's README has the

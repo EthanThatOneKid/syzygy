@@ -20,6 +20,8 @@ export { createSyzygy, SyzygyLanguageModel } from "./provider.ts";
 export type { SyzygyProvider, SyzygyProviderSettings } from "./provider.ts";
 export { BUILT_IN_PARSERS, DEFAULT_ROUTE_STAGES, exampleStage, fillFromSchema, parserStage, routeToolCall, schemaStage, } from "./router.ts";
 export type { ArgumentSpan, ParsedCall, RoutedCall, RouteStage, ToolParser, } from "./router.ts";
+export { BUILT_IN_RESULT_PATHS, chainCall, planCalls } from "./plan.ts";
+export type { EarlierResult, PlanPart } from "./plan.ts";
 export { normalizeWord, pickEnums } from "./matching.ts";
 export type { EnumPick } from "./matching.ts";
 export { lex, pattern, phrase, read, readerParser, render, rewrite, word, } from "./rewrite.ts";

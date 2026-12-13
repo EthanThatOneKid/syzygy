@@ -34,6 +34,12 @@ export type ArgumentSpan = {
   start: number;
   end: number;
   text: string;
+  /**
+   * For a chained call (plan.ts): the argument holds a value copied from an
+   * earlier tool result, in place of the words at [start, end) that referred
+   * to it. `text` is the argument as read, with the value in it.
+   */
+  from?: { id: string; start: number; end: number; text: string };
 };
 
 export type ParsedCall = {
