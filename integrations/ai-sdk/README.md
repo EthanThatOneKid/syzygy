@@ -2,10 +2,13 @@
 
 Syzygy for the [Vercel AI SDK](https://ai-sdk.dev), in two parts:
 
-- **A model:** syzygy itself is the model. It calls tools, its own included,
-  through the SDK's tool loop, with no LLM and no API key.
-- **Tools for an LLM:** the LLM decides when to call them, and syzygy
-  returns cited or verified results.
+- **A model:** syzygy itself is the model, with no LLM and no API key. With
+  no tools, it continues text from the corpus. Pass any AI SDK tools, and it
+  calls them through the SDK's tool loop.
+- **Tools for any model:** `syzygyTools` return cited or verified results.
+  Give them to an LLM, or to syzygy as the model.
+
+Neither part needs the other.
 
 The package lives in this repo only, not on npm. It needs `ai@^7` and
 `@ai-sdk/provider@^4`.
@@ -28,7 +31,7 @@ but a wrong one isn't.
 **Don't use it** for open-ended chat. Reworded requests, questions the corpus
 doesn't phrase, and anything that needs new wording are better served by an
 LLM. The LLM can still call syzygy's tools; see
-[Syzygy as tools for an LLM](#syzygy-as-tools-for-an-llm).
+[Syzygy's tools, for any model](#syzygys-tools-for-any-model).
 
 To help the router, use your users' words in tool names, descriptions and
 enums. Declare abbreviations as `aliases`, and list `examples` of real
@@ -38,24 +41,30 @@ requests. You can extend routing, argument reading and answers; see below.
 
 ```ts
 import { generateText, isStepCount } from "ai";
-import { createSyzygy, syzygyTools } from "./mod.ts";
+import { createSyzygy } from "./mod.ts";
 
 const syzygy = createSyzygy({ engine });
-const result = await generateText({
+
+// No tools: continue the prompt from the corpus.
+await generateText({ model: syzygy(), prompt: "The tide comes in over" });
+
+// Your own tools: one call per turn, so allow a step to call and one to answer.
+await generateText({
   model: syzygy(),
-  tools: { ...syzygyTools(engine), weather },
-  stopWhen: isStepCount(3),
+  tools: { weather },
+  stopWhen: isStepCount(2),
   prompt: "what's the weather in Lisbon?",
 });
 // → weather({ city: "Lisbon" }), then an answer copied from the tool result
 ```
 
-`bun run example:model` shows it call its own tools and a developer's tool,
-continue text from the corpus, and refuse. It needs no API key.
+`bun run example:model` shows it continue text from the corpus, call
+`syzygyTools` and a developer's tool, and refuse. It needs no API key.
 
 ### Syzygy's tools and your tools
 
-The model treats two kinds of tools differently. **Syzygy's tools** come from
+If you pass `syzygyTools` too, the model treats the two kinds differently.
+**Syzygy's tools** come from
 `syzygyTools(engine)`. **Your tools** are any other AI SDK tool, such as
 `weather`. In both cases the SDK runs the tool's `execute`; syzygy only picks
 the tool, fills its input and writes the answer.
@@ -71,8 +80,8 @@ the tool, fills its input and writes the answer.
   your own tools.
 - **Syzygy never calls `verifiedCode`.** Its `tests` argument is a list of
   objects, which the router can't fill from a request. Use it with an LLM.
-- **Pass `syzygyTools` to get math and synthesis.** Without them, "what is 3
-  times 4" gets no call, and syzygy can only continue text from the corpus.
+- **Math and synthesis come from `syzygyTools`.** Without them, "what is 3
+  times 4" gets no call, and syzygy continues text from the corpus instead.
 
 ### Call turn
 
@@ -352,7 +361,10 @@ your own strategy first:
 A strategy gets the request, the template, and the result and input as
 canonical JSON with each value's position. It returns parts or null.
 
-## Syzygy as tools for an LLM
+## Syzygy's tools, for any model
+
+`syzygyTools(engine)` works with any AI SDK model. With an LLM, the LLM
+decides when to call each tool:
 
 ```ts
 import { generateText, isStepCount } from "ai";

@@ -170,16 +170,18 @@ Options include:
 ## Vercel AI SDK
 
 [`integrations/ai-sdk`](integrations/ai-sdk) connects syzygy to the AI SDK in
-two independent ways. It lives in this repo only, not on npm, and has its own
-dependencies; the core has none.
+two independent ways. Use either one alone, or both. The integration lives in
+this repo only, not on npm, and has its own dependencies; the core has none.
 
-**Syzygy as the model** (`createSyzygy`): no LLM and no API key. With no
-tools, it continues the prompt from your corpus:
+### Syzygy as the model
+
+`createSyzygy` makes syzygy the model: no LLM and no API key. With no tools,
+it continues the prompt from your corpus:
 
 ```ts
-import { generateText, isStepCount } from "ai";
+import { generateText, isStepCount, jsonSchema, tool } from "ai";
 import { Engine } from "./mod.ts";
-import { createSyzygy, syzygyTools } from "./integrations/ai-sdk/mod.ts";
+import { createSyzygy } from "./integrations/ai-sdk/mod.ts";
 
 const engine = Engine.fromDocuments([
   { id: "tides.md", text: "The tide comes in over the dark rocks..." },
@@ -190,30 +192,42 @@ await generateText({ model: syzygy(), prompt: "The tide comes in over" });
 // → "the dark rocks and lifts the boats in the harbor.", cited as corpus:tides.md
 ```
 
-Pass tools, and it calls them. Each call takes one request per turn, so allow
-two steps: one to call the tool, one to answer from its result.
-`syzygyTools(engine)` adds exact math, function synthesis and corpus search:
+Give it your own tools, and it calls them like any model would. It makes one
+call per turn, so allow two steps: one to call the tool, one to answer from
+its result.
 
 ```ts
+const weather = tool({
+  description: "Get the weather for a city.",
+  inputSchema: jsonSchema<{ city: string }>({
+    type: "object",
+    properties: { city: { type: "string" } },
+    required: ["city"],
+  }),
+  providerOptions: {
+    syzygy: { answer: "{input.city}: {temperatureC}°C and {conditions}." },
+  },
+  execute: async ({ city }) => ({ temperatureC: 21, conditions: "sunny" }),
+});
+
 await generateText({
   model: syzygy(),
-  tools: syzygyTools(engine),
+  tools: { weather },
   stopWhen: isStepCount(2),
-  prompt: "what is 2/3 + 5/7?",
+  prompt: "what's the weather in Lisbon?",
 });
-// → exactMath({ expression: "2/3 + 5/7" }), then "2/3 + 5/7 = 29/21",
-//   cited as tool:exactMath and template:exactMath
+// → weather({ city: "Lisbon" }), then "Lisbon: 21°C and sunny."
 ```
 
-Your own tools work too, with or without `syzygyTools`. Syzygy handles them
-differently from its own; see
-[Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
+### Syzygy's tools, for any model
 
-**Syzygy as tools for an LLM** (`syzygyTools` alone): a real LLM decides when
-to call them, and each result comes back cited or verified. This needs the
-LLM's API key:
+`syzygyTools(engine)` is a set of AI SDK tools: corpus search, exact math,
+function synthesis and verified code. Each result comes back cited or
+verified. Give them to any model, such as an LLM:
 
 ```ts
+import { syzygyTools } from "./integrations/ai-sdk/mod.ts";
+
 await generateText({
   model: "anthropic/claude-sonnet-5.5",
   tools: syzygyTools(engine),
@@ -222,7 +236,14 @@ await generateText({
 });
 ```
 
-How well syzygy as the model calls tools, on a hold-out set of 50
+They also work with syzygy as the model: "what is 2/3 + 5/7?" calls
+`exactMath` and answers "2/3 + 5/7 = 29/21". Syzygy handles its own tools a
+little differently from yours; see
+[Syzygy's tools and your tools](integrations/ai-sdk#syzygys-tools-and-your-tools).
+
+### How well syzygy calls tools
+
+As the model, on a hold-out set of 50
 requests (with unit abbreviations declared as aliases):
 
 | Requests                      | Result                               |
