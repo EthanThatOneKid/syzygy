@@ -84,8 +84,8 @@ original text written for this project.
     directories, `/etc/ld.so.cache` and the Bun binary. `$HOME` and other
     host files are absent. The run's temp dir is the only writable path.
   - macOS, sandbox-exec: network denied, writes denied outside the temp dir.
-    Reads are not confined. Not yet run anywhere; Apple also marks
-    sandbox-exec deprecated, though it still ships.
+    Reads are not confined. Apple marks sandbox-exec deprecated, though it
+    still ships (checked on macOS 26).
   - Windows: no OS sandbox runner.
 
   Neither sandbox limits CPU or memory beyond the timeout. The default stays

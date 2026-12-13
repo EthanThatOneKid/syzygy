@@ -160,8 +160,8 @@ const verified = await verifyCode(candidates, tests, runner);
 | macOS    | sandbox-exec | Network. Writes outside the temp dir.                                                                                               | File reads. CPU and memory.         |
 | Windows  | none         | Nothing beyond process isolation.                                                                                                   | Files and network.                  |
 
-bubblewrap needs `bwrap` on `PATH` and unprivileged user namespaces. The macOS
-runner has not been run yet. See [DESIGN.md](DESIGN.md).
+bubblewrap needs `bwrap` on `PATH` and unprivileged user namespaces; on
+Ubuntu, install it with `apt-get install bubblewrap`. See [DESIGN.md](DESIGN.md).
 
 ## Library use
 
