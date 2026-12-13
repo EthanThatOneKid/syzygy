@@ -131,6 +131,22 @@ The server fetches pages only if you start it with `--allow-web`. Then
 `/generate` takes `"urls": [...]`, and the response adds
 `web: { pages, errors }`, with each page's extracted text.
 
+## Web UI
+
+[`web/`](web) is a page that runs the engine in your browser, with no server.
+Type a prompt and generate. Each span of output is highlighted; pick one by
+mouse or keyboard to see its exact characters in the source document, its
+per-head scores and its match length. Refusals say so.
+
+```sh
+bun run ui          # dev server at http://localhost:3000
+bun run ui:build    # static files in web/dist/, ready to host anywhere
+```
+
+It starts with `examples/corpus`. Add your own files, paste a document, or drop
+files on the page. Context documents (the copy lane), temperature, seed and max
+tokens are in the form. The UI is static files with no backend, and it is not part of the package.
+
 ## How it works
 
 ```

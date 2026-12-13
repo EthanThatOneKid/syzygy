@@ -25,7 +25,9 @@
     "fmt": "bun fmt",
     "serve": "bun run src/cli.ts --serve",
     "start": "bun run src/cli.ts",
-    "test": "bun test"
+    "test": "bun test",
+    "ui": "bun web/index.html",
+    "ui:build": "rm -rf web/dist && bun build web/index.html --outdir web/dist --minify"
   },
   "type": "module",
   "version": "0.3.0",

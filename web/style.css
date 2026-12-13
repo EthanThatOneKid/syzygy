@@ -1,0 +1,321 @@
+:root {
+  color-scheme: light;
+  --ink: #1b1d21;
+  --muted: #4a5059;
+  --line: #c9ced6;
+  --panel: #f6f7f9;
+  --focus: #0b57d0;
+  --tone-0: #fde68a;
+  --tone-1: #bfdbfe;
+  --tone-2: #d9f99d;
+  --context: #fbcfe8;
+  --hit: #fb923c;
+  --refused: #8a1c1c;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+  color: var(--ink);
+  background: #fff;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 0.75rem 1rem;
+}
+
+body.dropping {
+  outline: 3px dashed var(--focus);
+  outline-offset: -6px;
+}
+
+header {
+  display: flex;
+  gap: 1rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+
+h1 {
+  font-size: 1.2rem;
+  margin: 0;
+}
+
+header p {
+  margin: 0;
+  color: var(--muted);
+}
+
+h2 {
+  font-size: 1rem;
+  margin: 0 0 0.4rem;
+}
+
+h3 {
+  font-size: 0.95rem;
+  margin: 0.75rem 0 0.25rem;
+}
+
+main {
+  display: grid;
+  grid-template-columns: 16rem minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 1rem;
+  margin-top: 0.75rem;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  main {
+    grid-template-columns: 1fr;
+  }
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+label {
+  font-weight: 600;
+}
+
+.row {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  align-items: end;
+}
+
+.row label {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.85rem;
+}
+
+input,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+textarea,
+input[type="text"] {
+  width: 100%;
+}
+
+input[type="number"] {
+  width: 4.8rem;
+}
+
+textarea,
+input {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.25rem 0.4rem;
+}
+
+button {
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  background: #fff;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+
+#generate {
+  background: var(--ink);
+  color: #fff;
+  font-weight: 600;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+fieldset {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  margin: 0.5rem 0 0;
+  padding: 0.4rem 0.6rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+legend {
+  font-weight: 600;
+}
+
+fieldset p {
+  margin: 0;
+  font-size: 0.85rem;
+}
+
+.file input {
+  font-size: 0.8rem;
+  border: 0;
+  padding: 0;
+}
+
+details summary {
+  cursor: pointer;
+}
+
+details[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+#status {
+  margin: 0;
+  color: var(--muted);
+}
+
+#status.refused {
+  color: var(--refused);
+  background: #fdecec;
+  border: 1px solid var(--refused);
+  border-radius: 4px;
+  padding: 0.5rem 0.6rem;
+  font-weight: 600;
+}
+
+#output {
+  font-size: 1.05rem;
+  line-height: 1.9;
+  margin: 0.4rem 0;
+}
+
+#output:empty {
+  display: none;
+}
+
+mark.span {
+  color: var(--ink);
+  border-radius: 3px;
+  padding: 0.1em 0.15em;
+  cursor: pointer;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.tone-0 {
+  background: var(--tone-0);
+}
+
+.tone-1 {
+  background: var(--tone-1);
+}
+
+.tone-2 {
+  background: var(--tone-2);
+}
+
+mark.span.from-context {
+  background: var(--context);
+  text-decoration: underline dotted;
+}
+
+mark.span.selected {
+  background: var(--hit);
+  box-shadow: 0 0 0 2px var(--ink);
+}
+
+#details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.1rem 0.75rem;
+  margin: 0;
+}
+
+#details dt {
+  color: var(--muted);
+}
+
+#details dd {
+  margin: 0;
+}
+
+table {
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+}
+
+caption {
+  text-align: left;
+  font-weight: 600;
+}
+
+th,
+td {
+  padding: 0.1rem 0.5rem 0.1rem 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+td:nth-child(2) {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bar {
+  display: block;
+  width: 6rem;
+  height: 0.5rem;
+  background: linear-gradient(
+    to right,
+    var(--ink) calc(var(--v) * 100%),
+    var(--line) 0
+  );
+  border-radius: 2px;
+}
+
+#source-name {
+  font-weight: normal;
+  color: var(--muted);
+}
+
+#source {
+  margin: 0;
+  padding: 0.5rem 0.6rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  white-space: pre-wrap;
+  font:
+    0.85rem/1.5 system-ui,
+    sans-serif;
+  max-height: calc(100vh - 7rem);
+  overflow: auto;
+}
+
+#source:empty {
+  display: none;
+}
+
+#source mark {
+  background: var(--hit);
+  color: var(--ink);
+  outline: 2px solid var(--ink);
+  border-radius: 2px;
+}

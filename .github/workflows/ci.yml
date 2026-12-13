@@ -69,6 +69,25 @@ jobs:
       - name: Tool-calling eval
         run: bun run eval
 
+  # Builds the web UI and drives it in Chromium, Firefox and WebKit:
+  # generates from the example corpus, picks spans, and checks the source
+  # highlight against the cited offsets.
+  ui:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      - run: bun run ui:build
+      - run: bun add --no-save playwright
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: node web/e2e.mjs chromium firefox webkit
+
   # Installs this commit from GitHub into a fresh project, the way a consumer
   # does, with no extra config. Then imports both subpaths, runs generateText
   # with createSyzygy, and type-checks a TypeScript consumer.
