@@ -31,6 +31,8 @@ test("suffix array matches a naive sort on random input", () => {
       let i = a;
       let j = b;
       while (i < n && j < n) {
+        // Separators sort by position, so a comparison stops at one.
+        if (ids[i] === 0 && ids[j] === 0) return i - j;
         if (ids[i] !== ids[j]) return ids[i] - ids[j];
         i++;
         j++;

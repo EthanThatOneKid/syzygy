@@ -11,7 +11,7 @@ The name is a real word: see [The name](#the-name).
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
 > API, lanes and [AI SDK integration](integrations/ai-sdk) work. CI runs the
 > tests and a scored [evaluation](#evaluation) on every push and pull request.
-> Corpora must fit in memory. Planned work, in
+> Large corpora can be sharded and memory-mapped (Linux and macOS). Planned work, in
 > priority order, is in [#36](https://github.com/EthanThatOneKid/syzygy/issues/36). See
 > [Strengths and limitations](#strengths-and-limitations).
 
@@ -60,6 +60,18 @@ bun run start --index notes.syz --prompt "The lighthouse keeper writes"
 The file keeps the exact text it was built from, so citations stay correct even
 if the folder changes. A file from another format or tokenizer version, or a
 truncated or corrupt one, is rejected with an error.
+
+For a corpus too big for the heap, split the index into shards and
+memory-map them (Linux and macOS; Bun cannot map files on Windows):
+
+```sh
+bun run start --corpus ~/notes --save-index notes/ --shard-tokens 50000000
+bun run start --index notes/ --mmap --prompt "The lighthouse keeper writes"
+```
+
+Shards are searched as one store, with the same citations. `--mmap` skips the
+checksum unless you add `--verify`. See [DESIGN.md](DESIGN.md#large-corpora)
+for the trade-offs.
 
 The other lanes:
 
@@ -342,6 +354,43 @@ synthetic corpora, a built index takes about 50 MB per million tokens and a
 loaded one about 30 MB. Before index files, tokens were stored as objects, and a
 built index took about 115 to 120 MB per million tokens.
 
+### Large corpora
+
+A memory-mapped index loads in a few hundredths of a second and keeps almost
+nothing private. Measured with `bench/memory.ts` on synthetic corpora from
+`bench/make_corpus.ts`, medians of three runs, on the same Intel Core Ultra 7
+256V with Bun 1.4.5 under Linux (WSL 2, 3 GB of memory). Private memory is
+`RssAnon`: what the process itself holds.
+
+| Tokens     | Load, copy | Load, mmap | Private memory after load, copy | Same, mmap |
+| ---------- | ---------: | ---------: | ------------------------------: | ---------: |
+| 1,000,279  |      0.12s |      0.01s |                           44 MB |      10 MB |
+| 5,000,506  |      0.45s |      0.02s |                          179 MB |      13 MB |
+| 20,000,476 |      1.94s |      0.04s |                          689 MB |      27 MB |
+
+After 20 prompts of 200 tokens on the 20M-token index, the mapped process
+held 42 MB of private memory and 520 MB of file pages, against 702 MB private
+for the copy. File pages are the OS page cache: shared, and dropped and
+reread under pressure. Mapping costs speed, because document text is decoded
+when cited and pages fault in on first read: greedy generation ran at about
+28k tokens/s mapped against 49k copied.
+
+Sharding splits the build and lifts the 2^31-token limit of one store. On the
+same machine, one bench run each:
+
+| Tokens     | Build, 1 store | Build, 4 shards | Greedy, 1 store | Greedy, 4 shards |
+| ---------- | -------------: | --------------: | --------------: | ---------------: |
+| 1,000,279  |          0.81s |           0.66s |      ~73k tok/s |       ~56k tok/s |
+| 5,000,506  |          5.41s |           3.73s |      ~46k tok/s |       ~37k tok/s |
+| 20,000,476 |         31.75s |          28.41s |      ~49k tok/s |       ~40k tok/s |
+
+Greedy rates are medians from `bench/memory.ts` on loaded (copied) indexes.
+Each lookup searches every shard, so four shards are slower. Built, loaded
+and mapped stores gave the same output digests in `bun run bench`. Sharded
+output differed on these corpora, because common patterns occur more than
+400 times and then each shard samples its own share; under that limit the
+results are identical (see [DESIGN.md](DESIGN.md#large-corpora)).
+
 Throughput falls slowly as the corpus grows, because lookups are binary
 searches over the suffix array. Before v0.2.1, each lookup copied every
 occurrence of a pattern. On the 14M-token corpus, that held greedy decoding
@@ -388,12 +437,12 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   `_`, with an optional contraction ("don't").
   Accented letters and non-Latin scripts are split into single characters
   ("café" is `caf` + `é`), so matching in other languages is poor.
-- **In memory.** An index can be saved and loaded
-  ([#28](https://github.com/EthanThatOneKid/syzygy/issues/28)); on 5.3M
-  tokens, loading took 0.66s against 9.25s to build. A loaded index still
-  lives in the heap, about 30 MB per million tokens. A trillion-token corpus
-  would need an FM-index and memory-mapped shards
-  ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
+- **Big indexes, no compression.** An index takes about 25 bytes per token
+  on disk. Memory-mapped shards keep it out of the heap: on 20M tokens, a
+  mapped load took 0.04s and 27 MB of private memory, against 1.94s and
+  689 MB copied. The index must still fit on disk, mapping needs Linux or
+  macOS, and a lookup gets slower with each shard. An FM-index would shrink
+  it ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
 - **The code lane is not a sandbox by default.** It isolates the process
   only, unless you pass an OS-sandbox runner (Linux, macOS). Windows has none.
   See [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
@@ -415,7 +464,7 @@ to about 5.8k tokens/s and sampling to about 11.4k.
 - Open-ended chat, summaries, explanations, or anything that needs new
   wording.
 - Questions whose answer isn't written in the corpus.
-- Corpora that aren't English-like text, or are too large for memory.
+- Corpora that aren't English-like text.
 
 ## The name
 

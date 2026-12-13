@@ -16,14 +16,18 @@
  *   sections each starts on an 8-byte boundary
  *
  * Token arrays are raw Int32 sections, so a loaded store views them in place
- * instead of parsing them; a memory-mapped reader can do the same. Strings
- * (store name, document ids, vocabulary) are small JSON sections, and the
- * documents' text is one UTF-8 section, kept exactly as indexed so character
- * offsets stay correct.
+ * instead of parsing them, and a memory-mapped one reads them straight from
+ * the page cache. Strings (store name, document ids, vocabulary) are small
+ * JSON sections, and the documents' text is one UTF-8 section, kept exactly
+ * as indexed so character offsets stay correct. A shard of a larger corpus
+ * also has a SHRD section: its place in the corpus.
+ *
+ * Version 2 changed the suffix order (separators sort by position) and added
+ * SHRD.
  */
 
-/** Bump on any change a version-1 reader cannot read. */
-export const INDEX_FORMAT_VERSION = 1;
+/** Bump on any change an older reader cannot read. */
+export const INDEX_FORMAT_VERSION = 2;
 
 const MAGIC = "SYZYGYIX";
 const HEADER_BYTES = 32;
@@ -47,10 +51,36 @@ export interface StoreIndex {
   docOffsets: Int32Array;
 }
 
+/** Where a shard sits in its corpus. */
+export interface ShardInfo {
+  /** 0-based shard number. */
+  shard: number;
+  /** Number of shards in the corpus. */
+  shards: number;
+  /** Corpus-wide index of the shard's first document. */
+  firstDocument: number;
+}
+
 export interface IndexFile {
   name: string;
   documents: { id: string; text: string }[];
   index: StoreIndex;
+  shard?: ShardInfo;
+}
+
+export interface DecodeOptions {
+  /**
+   * Check the CRC-32 of the whole file. Default true. Reading every byte
+   * defeats a memory-mapped load, so `Store.load` with `mmap` skips it
+   * unless asked; the header, length and section checks still run.
+   */
+  verify?: boolean;
+  /**
+   * Decode each document's text when it is first read, and keep only the
+   * most recent few, instead of decoding every document up front. For
+   * memory-mapped loads.
+   */
+  lazyText?: boolean;
 }
 
 const ARRAY_SECTIONS = [
@@ -97,6 +127,14 @@ export function encodeIndex(
     ["VOCB", encoder.encode(JSON.stringify(file.index.vocab))],
     ["TXOF", bytesOf(textOffsets)],
     ["TEXT", concat(texts, textBytes)],
+    ...(file.shard
+      ? [
+          ["SHRD", encoder.encode(JSON.stringify(file.shard))] as [
+            string,
+            Uint8Array,
+          ],
+        ]
+      : []),
     ...ARRAY_SECTIONS.map(([tag, key]): [string, Uint8Array] => [
       tag,
       bytesOf(file.index[key]),
@@ -135,6 +173,7 @@ export function encodeIndex(
 export function decodeIndex(
   input: Uint8Array,
   tokenizerVersion: number,
+  options: DecodeOptions = {},
 ): IndexFile {
   assertLittleEndian();
   // Typed-array views need aligned offsets; copy only if the bytes are not.
@@ -167,7 +206,10 @@ export function decodeIndex(
       `index is ${bytes.length < length ? "truncated" : "too long"}: expected ${length} bytes, got ${bytes.length}`,
     );
   }
-  if (crc32(bytes.subarray(HEADER_BYTES)) !== view.getUint32(20, true)) {
+  if (
+    options.verify !== false &&
+    crc32(bytes.subarray(HEADER_BYTES)) !== view.getUint32(20, true)
+  ) {
     throw new Error("index is corrupt: checksum mismatch");
   }
 
@@ -208,7 +250,20 @@ export function decodeIndex(
     offsetBytes.length / 8,
   );
   const text = section("TEXT");
-  const documents = meta.documents.map((doc, i) => {
+  if (textOffsets.length !== meta.documents.length + 1) {
+    throw new Error("index is corrupt: section lengths disagree");
+  }
+  for (let i = 0; i < meta.documents.length; i++) {
+    const from = textOffsets[i];
+    const to = textOffsets[i + 1];
+    if (!(from >= 0 && from <= to && to <= text.length)) {
+      throw new Error(
+        `index is corrupt: document ${meta.documents[i].id} is out of bounds`,
+      );
+    }
+  }
+  const decodeText = (i: number): string => {
+    const doc = meta.documents[i];
     const docText = decoder.decode(
       text.subarray(textOffsets[i], textOffsets[i + 1]),
     );
@@ -217,8 +272,14 @@ export function decodeIndex(
         `index is corrupt: document ${doc.id} has the wrong length`,
       );
     }
-    return { id: doc.id, text: docText };
-  });
+    return docText;
+  };
+  const documents = options.lazyText
+    ? lazyDocuments(meta.documents, decodeText)
+    : meta.documents.map((doc, i) => ({ id: doc.id, text: decodeText(i) }));
+  const shard = sections.has("SHRD")
+    ? (JSON.parse(decoder.decode(section("SHRD"))) as ShardInfo)
+    : undefined;
 
   const index = {
     vocab,
@@ -228,7 +289,6 @@ export function decodeIndex(
   } as StoreIndex;
   const n = index.ids.length;
   if (
-    textOffsets.length !== documents.length + 1 ||
     index.docOffsets.length !== documents.length ||
     [index.suffixArray, index.starts, index.ends, index.docOf].some(
       (a) => a.length !== n,
@@ -236,7 +296,43 @@ export function decodeIndex(
   ) {
     throw new Error("index is corrupt: section lengths disagree");
   }
-  return { name: meta.name, documents, index };
+  return { name: meta.name, documents, index, shard };
+}
+
+/** How many decoded documents a lazily decoded index keeps. */
+const LAZY_TEXT_CACHE = 256;
+
+/**
+ * Documents whose `text` is decoded on first read. The most recently read
+ * texts are cached, so a generation step that cites one document many times
+ * decodes it once, while the heap holds only a bounded number of them.
+ */
+function lazyDocuments(
+  meta: { id: string }[],
+  decodeText: (i: number) => string,
+): { id: string; text: string }[] {
+  const cache = new Map<number, string>();
+  const read = (i: number): string => {
+    let text = cache.get(i);
+    if (text !== undefined) {
+      cache.delete(i);
+    } else {
+      text = decodeText(i);
+      if (cache.size >= LAZY_TEXT_CACHE) {
+        cache.delete(cache.keys().next().value as number);
+      }
+    }
+    cache.set(i, text);
+    return text;
+  };
+  return meta.map((doc, i) => {
+    const out = { id: doc.id } as { id: string; text: string };
+    Object.defineProperty(out, "text", {
+      enumerable: true,
+      get: () => read(i),
+    });
+    return out;
+  });
 }
 
 function align(offset: number): number {

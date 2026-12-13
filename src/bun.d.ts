@@ -9,6 +9,7 @@ declare const process: {
   execPath: string;
   platform: string;
   exit(code?: number): never;
+  memoryUsage(): { rss: number; heapUsed: number; arrayBuffers: number };
 };
 
 interface BunSubprocess {
@@ -26,6 +27,11 @@ declare const Bun: {
     fetch: (request: Request) => Promise<Response> | Response;
   }): { port: number; stop(force?: boolean): void };
   which(command: string): string | null;
+  mmap(
+    path: string,
+    options?: { shared?: boolean; sync?: boolean },
+  ): Uint8Array;
+  gc(force: boolean): void;
   spawnSync(
     command: string[],
     options?: {
@@ -71,7 +77,15 @@ declare module "node:fs" {
 }
 
 declare module "node:fs/promises" {
+  export function mkdir(
+    path: string,
+    options?: { recursive?: boolean },
+  ): Promise<string | undefined>;
   export function mkdtemp(prefix: string): Promise<string>;
+  export function stat(path: string): Promise<{
+    isDirectory(): boolean;
+    size: number;
+  }>;
   export function readFile(path: string, encoding: "utf8"): Promise<string>;
   export function readFile(path: string): Promise<Uint8Array>;
   export function realpath(path: string): Promise<string>;

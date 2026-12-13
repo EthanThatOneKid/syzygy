@@ -7,7 +7,11 @@
  * count table is ever materialized, and nothing is trained.
  *
  * Input ids must be non-negative integers. Id 0 is reserved as a document
- * separator that sorts before every real token.
+ * separator. Separators sort before every real token, and before each other
+ * in order of position, so comparing two suffixes stops at the first
+ * separator: suffixes that agree up to the end of their documents sort by
+ * document. That keeps the order the same whether documents are indexed in
+ * one store or split across shards.
  */
 export function buildSuffixArray(ids: ArrayLike<number>): Int32Array {
   const n = ids.length;
@@ -16,8 +20,15 @@ export function buildSuffixArray(ids: ArrayLike<number>): Int32Array {
   for (let i = 0; i < n; i++) sa[i] = i;
   if (n === 1) return sa;
 
+  // Initial ranks: separators get 0, 1, 2, ... by position; real tokens
+  // follow, in id order.
+  let separators = 0;
+  for (let i = 0; i < n; i++) if (ids[i] === 0) separators++;
   let rank = new Int32Array(n);
-  for (let i = 0; i < n; i++) rank[i] = ids[i];
+  let nextSeparator = 0;
+  for (let i = 0; i < n; i++) {
+    rank[i] = ids[i] === 0 ? nextSeparator++ : ids[i] + separators - 1;
+  }
   const tmp = new Int32Array(n);
 
   for (let k = 1; k < n; k <<= 1) {
