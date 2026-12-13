@@ -237,6 +237,9 @@ both subpaths and checks that `Engine.generate` and `generateText` with
 | Browser (esbuild bundle, Playwright)                       | Chromium | Chromium | Chromium, Firefox, WebKit |
 | Cloudflare Workers (`wrangler dev`, without nodejs_compat) |          |          | yes                       |
 
+CI runs Node 24. The file features use `process.getBuiltinModule`, which
+needs Node 20.16+ or 22.3+, so `engines` in `package.json` asks for those.
+
 Some features need more than the core. Where they are missing, they throw an
 error that names what is missing, such as `Store.save needs node:fs/promises`
 or `needs Bun`. Importing syzygy needs neither.
