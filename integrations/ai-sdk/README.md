@@ -95,7 +95,9 @@ The first call wins.
    - else a quoted string, else the leftover text.
 
    `searchCorpus` takes the longest span the corpus covers that contains a
-   real word. Optional arguments fill only from an enum match.
+   real word. In this stage, optional arguments fill only from an enum
+   match. In the examples stage, an optional argument with its own blank
+   fills too.
 
 Syzygy calls the best tool whose required arguments all fill. Each
 argument's `[start, end)` position in the request is in
@@ -125,8 +127,9 @@ see [Answers from tool results](#answers-from-tool-results). It makes one
 tool call per user turn and doesn't plan steps.
 
 All text is copied from the corpus, the system prompt, earlier messages or
-tool results. Earlier messages are cited as `context:system`,
-`context:user-1` and so on. Each text part has native `citations`:
+tool results. Earlier messages are cited by role and position in the
+prompt: `context:system`, `context:user-1`, `context:assistant-2` and so
+on. Without a system prompt, the first user message is `context:user-0`. Each text part has native `citations`:
 
 - `startIndex`/`endIndex` locate the span in the output.
 - `citedText`, with the source's start and end offsets, reproduces the exact
@@ -135,12 +138,15 @@ tool results. Earlier messages are cited as `context:system`,
 
 Full spans with head scores are in `providerMetadata.syzygy.spans`.
 
-| syzygy stop reason                      | finish reason            |
-| --------------------------------------- | ------------------------ |
-| `max-tokens`, `sentence-complete`       | `length`                 |
-| an answer from tool results             | `stop`                   |
-| `insufficient-coverage`, `no-tool-fits` | `other` (raw value kept) |
-| a tool call                             | `tool-calls`             |
+| What syzygy did                                                           | finish reason |
+| ------------------------------------------------------------------------- | ------------- |
+| wrote text until the token limit (`max-tokens`, `sentence-complete`)      | `length`      |
+| wrote text until the corpus stopped covering it (`insufficient-coverage`) | `stop`        |
+| answered from tool results                                                | `stop`        |
+| called a tool                                                             | `tool-calls`  |
+| refused with no text (`insufficient-coverage`, `no-tool-fits`)            | `other`       |
+
+The raw value keeps syzygy's own reason.
 
 Streaming sends one text delta per span, and a tool call as one input delta.
 These return `unsupported` warnings: `stopSequences`, `topP`, `topK`, the
@@ -266,12 +272,7 @@ call, not a call with just "2/9".
 A new purpose is a rule set plus a reader:
 
 ```ts
-import {
-  createSyzygy,
-  NUMBER_WORDS,
-  pattern,
-  readerParser,
-} from "syzygy-ai-sdk";
+import { createSyzygy, NUMBER_WORDS, pattern, readerParser } from "./mod.ts";
 
 const percent = readerParser("percent", {
   purpose: "a percentage",
@@ -305,8 +306,9 @@ by position:
 | `input:<name>`    | the call's input, as canonical JSON                   |
 | `template:<name>` | the tool's answer template, for its fixed words       |
 
-Only formatting between parts, such as ": " and line breaks, has no
-citation. The documents are in `providerMetadata.syzygy.documents`, so you
+A template's own text, ": " included, is cited as `template:<name>`. Only
+formatting a strategy adds, such as ": " in `key: value` lines and line
+breaks, has no citation. The documents are in `providerMetadata.syzygy.documents`, so you
 can check every citation against its source. A repeated tool's documents
 get `#2`, `#3` and so on.
 
@@ -372,12 +374,14 @@ const { text } = await generateText({
 | `synthesizeFunction` | `examples` (`"[1,2,3] -> 14; ..."`)     | the simplest program that fits every example, or `no-fit`                       |
 | `verifiedCode`       | `query`, `tests[]` (`{call, expected}`) | the first corpus function that passes every test, with its source, or `no-pass` |
 
-- **Refusals are results.** A tool that can't answer returns
-  `{ refused: true, reason }` and never throws. The model can then say the
+- **Refusals are results.** A tool that can't answer never throws. It
+  returns `{ refused: true, reason }`, or for `exactMath`,
+  `{ error: "division by zero" }` and the like. The model can then say the
   corpus doesn't cover something instead of guessing.
 - **The model sees compact citations.** Through `toModelOutput`, the model
   gets the text plus `{ store, document, start, end, quote }` for each span.
-  `text.slice(start, end) === quote` always holds. Your code still gets the
+  `start` and `end` are offsets into the source document, so
+  `doc.text.slice(start, end) === quote` always holds. Your code still gets the
   full result, with per-head scores, in `steps[].toolResults`.
 - **`verifiedCode` is opt-in:** `syzygyTools(engine, { code: true })`. It
   runs corpus code in a Bun subprocess with a stripped environment and a
@@ -400,7 +404,8 @@ AI_GATEWAY_API_KEY=... bun run example   # a real LLM calls syzygy's tools
 ```
 
 `example.ts` hasn't run against a real LLM yet: it needs a key and a paid
-call. Its default model id is unverified; pass any AI SDK model.
+call. Its default model id is unverified. Set `SYZYGY_MODEL` to use another
+model.
 
 ## Design decisions
 

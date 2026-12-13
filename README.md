@@ -57,6 +57,8 @@ bun run start --math "2/3 + 5/7"
 # Program synthesis from examples, verified against every one
 bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
 # sum(e * e)
+# (xs) => xs.reduce((a, e) => a + e * e, 0)
+# verified against 2 examples
 
 # Code chosen by execution: candidates are retrieved from the corpus and
 # run in an isolated subprocess until one passes every test
@@ -97,11 +99,13 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 
 - **The corpus is the model.** Each store is one suffix array over the token
   ids of its documents. Any context, however long, is a contiguous range in
-  that array, found by binary search. This is the infinity-gram idea: use the
-  longest suffix of the context that occurs in the corpus. Back off only when
-  it doesn't occur.
+  that array, found by binary search. This is the infinity-gram idea: find
+  the longest suffix of the context that occurs in the corpus. Each step
+  takes candidates from that match and from up to 4 shorter ones, never
+  below `minMatch`.
 - **Spans, not tokens.** A candidate is the text that followed a matching
-  context somewhere in the corpus, up to a sentence boundary. Generation
+  context somewhere in the corpus. It ends at a sentence boundary or after
+  `spanTokens` tokens (default 12), whichever comes first. Generation
   stitches spans together. Novelty comes from the stitching; fluency comes
   from real text.
 - **Heads, not logits.** Five heads score each span:
@@ -118,8 +122,9 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
   character offsets and exact quote. `doc.text.slice(start, end)` always
   reproduces the quote.
 - **Refusal instead of invention.** If no context match of at least
-  `minMatch` tokens exists, generation stops with `insufficient-coverage`
-  (CLI exit code 2).
+  `minMatch` tokens exists, generation stops with `insufficient-coverage`.
+  If that happens before any text, the result is a refusal (CLI exit code
+  2). If it happens later, the text so far is kept (exit code 0).
 
 ### Lanes
 
@@ -152,9 +157,14 @@ console.log(result.spans[0].source); // { store, document, start, end }
 console.log(result.spans[0].heads); // per-head score breakdown
 ```
 
-Options include `temperature` (0 is greedy; above 0 samples from a softmax over
-span scores), `seed` for reproducible sampling, `minMatch`/`maxMatch` for the
-backoff window, `weights` for the heads, and `contextDocuments`.
+Options include:
+
+- `temperature`: 0 is greedy; above 0 samples from a softmax over the top 24
+  span scores.
+- `seed` for reproducible sampling.
+- `minMatch`/`maxMatch` for the backoff window (`maxMatch` defaults to 24).
+- `spanTokens`, the longest span in tokens (default 12).
+- `weights` for the heads, and `contextDocuments`.
 
 ## Vercel AI SDK
 
@@ -250,8 +260,8 @@ to about 5.8k tokens/s and sampling to about 11.4k.
 - **It continues text; it doesn't answer questions.** "The lighthouse keeper
   writes" works; "what does the lighthouse keeper write?" is usually refused,
   because questions rarely appear verbatim in a corpus.
-- **Brittle to paraphrase.** Matching is on exact words, after light
-  normalization in the AI SDK router. Reworded tool requests often get no
+- **Brittle to paraphrase.** Matching is on exact words, ignoring case,
+  with light extra normalization in the AI SDK router. Reworded tool requests often get no
   call; see [Vercel AI SDK](#vercel-ai-sdk).
 - **Fluency is borrowed.** Output is stitched from real spans, so it reads
   well within a span but can jump between topics at the seams. Stitching is
@@ -259,7 +269,8 @@ to about 5.8k tokens/s and sampling to about 11.4k.
 - **Copied verbatim.** Only index text you have the right to use, and mind
   the license of any corpus you ship. Provenance makes attribution possible;
   it does not grant rights.
-- **English-shaped tokenizer.** Words are runs of ASCII letters and digits.
+- **English-shaped tokenizer.** Words are runs of ASCII letters, digits and
+  `_`, with an optional contraction ("don't").
   Accented letters and non-Latin scripts are split into single characters
   ("café" is `caf` + `é`), so matching in other languages is poor.
 - **In memory and rebuilt every run.** The index isn't saved; a 14M-token
@@ -323,8 +334,9 @@ Syzygy combines old ideas. In rough historical order:
   (1948), the first n-gram language model.
 - **Back-off.** Slava Katz's
   [back-off](https://doi.org/10.1109/TASSP.1987.1165125) (1987) falls back to
-  a shorter context when a longer one is unseen. Syzygy backs off the same
-  way, from the longest matching suffix down to `minMatch`.
+  a shorter context when a longer one is unseen. Syzygy also uses shorter
+  contexts, but it pools candidates from the longest match and up to 4
+  shorter ones, not only when the longer one fails.
 - **Suffix arrays.** Udi Manber and Gene Myers'
   [suffix arrays](https://doi.org/10.1137/0222058) (1990; journal version 1993) find every occurrence of a pattern by binary search. They are
   syzygy's index.
