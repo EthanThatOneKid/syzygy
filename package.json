@@ -1,18 +1,60 @@
 {
   "description": "A zero-weights language engine: infinity-gram span decoding over suffix arrays, with provenance on every span",
-  "exports": "./mod.ts",
+  "exports": {
+    ".": {
+      "bun": "./mod.ts",
+      "types": "./dist/mod.d.ts",
+      "default": "./dist/mod.js"
+    },
+    "./ai-sdk": {
+      "bun": "./integrations/ai-sdk/mod.ts",
+      "types": "./dist/integrations/ai-sdk/mod.d.ts",
+      "default": "./dist/integrations/ai-sdk/mod.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "mod.ts",
+    "src/*.ts",
+    "!src/bun.d.ts",
+    "integrations/ai-sdk/*.ts",
+    "!integrations/ai-sdk/*_test.ts",
+    "!integrations/ai-sdk/eval.ts",
+    "!integrations/ai-sdk/example.ts",
+    "!integrations/ai-sdk/example-model.ts",
+    "dist/"
+  ],
   "license": "MIT",
   "name": "syzygy",
   "scripts": {
     "bench": "bun run bench/bench.ts",
+    "build": "tsc -p tsconfig.build.json",
     "check": "bun check",
     "code": "bun run src/cli.ts",
     "eval": "bun run eval/eval.ts",
     "fmt": "bun fmt",
+    "prepare": "tsc -p tsconfig.build.json",
     "serve": "bun run src/cli.ts --serve",
     "start": "bun run src/cli.ts",
     "test": "bun test"
   },
   "type": "module",
-  "version": "0.3.0"
+  "version": "0.3.0",
+  "peerDependencies": {
+    "@ai-sdk/provider": "^4",
+    "ai": "^7"
+  },
+  "peerDependenciesMeta": {
+    "@ai-sdk/provider": {
+      "optional": true
+    },
+    "ai": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@ai-sdk/provider": "^4.0.40",
+    "ai": "^7.1.5",
+    "typescript": "^7.0.2"
+  }
 }
