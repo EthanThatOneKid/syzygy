@@ -10,8 +10,8 @@ The name is a real word: see [The name](#the-name).
 
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
 > API, lanes and [AI SDK integration](integrations/ai-sdk) work. Tests run
-> locally; there is no CI yet. Corpora must fit in memory. Planned work is in
-> [the issues](https://github.com/EthanThatOneKid/syzygy/issues). See
+> locally; there is no CI yet. Corpora must fit in memory. Planned work, in
+> priority order, is in [#36](https://github.com/EthanThatOneKid/syzygy/issues/36). See
 > [Strengths and limitations](#strengths-and-limitations).
 
 ## Quickstart
