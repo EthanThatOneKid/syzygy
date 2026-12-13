@@ -43,6 +43,12 @@ jobs:
       - if: runner.os == 'Linux'
         name: Packed files include dist/
         run: npm pack --dry-run --json | grep -q '"dist/integrations/ai-sdk/mod.js"'
+      # skipLibCheck stays off, so a broken dist/*.d.ts fails here.
+      - if: runner.os == 'Linux'
+        name: Type-check dist/*.d.ts as a consumer
+        run: |
+          bun add --no-save @types/node @types/json-schema
+          bun x tsc -p scripts/tsconfig.smoke.json
       - if: runner.os == 'Linux'
         name: Evaluation harness
         run: bun run eval
@@ -110,17 +116,17 @@ jobs:
           case "${{ matrix.runtime }}" in
             npm)
               echo '{ "type": "module" }' > package.json
-              npm install "github:$REPO#$SHA" ai typescript ;;
+              npm install "github:$REPO#$SHA" ai zod typescript ;;
             pnpm)
               echo '{ "type": "module" }' > package.json
-              pnpm add "github:$REPO#$SHA" ai typescript ;;
+              pnpm add "github:$REPO#$SHA" ai zod typescript ;;
             bun)
               echo '{ "type": "module" }' > package.json
-              bun add "github:$REPO#$SHA" ai typescript ;;
+              bun add "github:$REPO#$SHA" ai zod typescript ;;
             deno)
               raw="https://raw.githubusercontent.com/$REPO/$SHA"
               printf '{ "imports": { "syzygy": "%s/mod.ts", "syzygy/ai-sdk": "%s/integrations/ai-sdk/mod.ts" } }\n' "$raw" "$raw" > deno.json
-              deno add npm:ai ;;
+              deno add npm:ai npm:zod ;;
           esac
       - name: Import both subpaths and run generateText
         working-directory: ${{ env.APP }}
@@ -135,10 +141,10 @@ jobs:
         run: |
           case "${{ matrix.runtime }}" in
             npm | pnpm)
-              echo '{ "compilerOptions": { "module": "nodenext", "strict": true, "noEmit": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
+              echo '{ "compilerOptions": { "module": "nodenext", "strict": true, "noEmit": true, "skipLibCheck": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
               if [ "${{ matrix.runtime }}" = pnpm ]; then pnpm exec tsc -p .; else npx --no-install tsc -p .; fi ;;
             bun)
-              echo '{ "compilerOptions": { "module": "preserve", "moduleResolution": "bundler", "strict": true, "noEmit": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
+              echo '{ "compilerOptions": { "module": "preserve", "moduleResolution": "bundler", "strict": true, "noEmit": true, "skipLibCheck": true }, "files": ["smoke-types.ts"] }' > tsconfig.json
               bun x tsc -p . ;;
             deno) deno check smoke-types.ts ;;
           esac
