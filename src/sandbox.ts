@@ -11,6 +11,7 @@ import {
   bunSubprocessRunner,
   type CodeRunner,
   type HarnessPaths,
+  requireBun,
   runHarness,
 } from "./code.ts";
 
@@ -64,6 +65,7 @@ export interface SelectCodeRunnerOptions {
 export function selectCodeRunner(
   options: SelectCodeRunnerOptions = {},
 ): SelectedCodeRunner {
+  requireBun("selectCodeRunner");
   const probe = probeSandbox();
   if (probe.kind === "bubblewrap") {
     return {

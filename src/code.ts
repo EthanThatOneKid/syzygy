@@ -117,6 +117,18 @@ export async function verifyCode(
 }
 
 /**
+ * Throw a clear error when a Bun-only feature runs on another runtime, such
+ * as Node. Importing the library never needs Bun; only these calls do.
+ */
+export function requireBun(feature: string): void {
+  if (typeof Bun === "undefined") {
+    throw new Error(
+      `${feature} needs Bun (https://bun.sh); it runs candidate code in a Bun subprocess.`,
+    );
+  }
+}
+
+/**
  * Run candidate code in an isolated Bun subprocess: fresh temp directory as
  * the working directory, environment stripped to PATH/HOME/TMPDIR (no
  * inherited secrets), 10-second timeout, output captured. The harness
@@ -152,6 +164,7 @@ export async function runHarness(
   tests: CodeTest[],
   command: (paths: HarnessPaths) => string[],
 ): Promise<CodeRunResult> {
+  requireBun("The code lane");
   let dir: string | undefined;
   try {
     dir = await realpath(await mkdtemp(join(tmpdir(), "syzygy-sandbox-")));

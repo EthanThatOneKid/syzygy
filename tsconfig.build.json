@@ -1,0 +1,19 @@
+{
+  // Compiles the library to dist/ (JS + .d.ts) for Node and TypeScript
+  // consumers. Bun imports the .ts source directly. Run by `prepare`.
+  "compilerOptions": {
+    "lib": ["ESNext", "DOM"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "target": "ES2022",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": [],
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "declaration": true,
+    "rootDir": ".",
+    "outDir": "dist"
+  },
+  "files": ["mod.ts", "integrations/ai-sdk/mod.ts", "src/bun.d.ts"]
+}

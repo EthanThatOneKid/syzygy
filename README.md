@@ -17,7 +17,9 @@ The name is a real word: see [The name](#the-name).
 
 ## Quickstart
 
-Requires [Bun](https://bun.sh) 1.x. There are no dependencies to install.
+The CLI requires [Bun](https://bun.sh) 1.x. There are no dependencies to
+install. To use syzygy as a library from Bun or Node, see
+[Library use](#library-use).
 
 ```sh
 git clone https://github.com/EthanThatOneKid/syzygy
@@ -172,7 +174,7 @@ strongest one available and says which. With `requireSandbox: true` it throws
 instead of falling back to process isolation.
 
 ```ts
-import { selectCodeRunner, verifyCode } from "./mod.ts";
+import { selectCodeRunner, verifyCode } from "syzygy";
 
 const { runner, kind } = selectCodeRunner({ requireSandbox: true }); // kind: "bubblewrap" on Linux
 const verified = await verifyCode(candidates, tests, runner);
@@ -189,8 +191,37 @@ Ubuntu, install it with `apt-get install bubblewrap`. See [DESIGN.md](DESIGN.md)
 
 ## Library use
 
+Install syzygy from GitHub. It is not on npm.
+
+```sh
+bun add github:EthanThatOneKid/syzygy
+npm install github:EthanThatOneKid/syzygy
+pnpm add github:EthanThatOneKid/syzygy
+```
+
+To pin a version, add a tag or full commit SHA:
+`github:EthanThatOneKid/syzygy#<tag-or-sha>`. Import the core from `syzygy`
+and the [AI SDK integration](#vercel-ai-sdk) from `syzygy/ai-sdk`.
+
+Bun runs the TypeScript source, so it needs no build. Bun may print
+"Blocked 1 postinstall"; that is the Node build, and Bun can skip it. For
+types under Bun, add `"customConditions": ["bun"]` to `tsconfig.json`.
+
+npm and pnpm compile `dist/` at install time with the `prepare` script.
+Recent pnpm versions (tested: 12) block that script until you allow it: add
+the `allowBuilds` entry that pnpm prints to `pnpm-workspace.yaml` and
+install again. The entry names the exact commit, so update it when you
+change the pin.
+
+Most of syzygy runs on Node 24 and Bun alike. A few features need Bun, and
+on Node they throw an error that says so:
+
+| Node and Bun                                                                                                                  | Bun only                                                                                                                    |
+| ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `Engine`, `Store` (save and load), `ShardedStore`, math, synthesis, `createHandler` (any fetch-style server), `syzygy/ai-sdk` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
+
 ```ts
-import { Engine } from "./mod.ts";
+import { Engine } from "syzygy";
 
 const engine = Engine.fromDocuments([
   { id: "tides.md", text: "The tide comes in over the wet sand..." },
@@ -214,7 +245,7 @@ Options include:
 Save a store and load it later instead of rebuilding it:
 
 ```ts
-import { Engine, Store } from "./mod.ts";
+import { Engine, Store } from "syzygy";
 
 await new Store("corpus", documents).save("corpus.syz");
 const engine = new Engine([await Store.load("corpus.syz")]);
@@ -226,8 +257,9 @@ loaded store gives the same results as a freshly built one.
 ## Vercel AI SDK
 
 [`integrations/ai-sdk`](integrations/ai-sdk) connects syzygy to the AI SDK in
-two independent ways. Use either one alone, or both. The integration lives in
-this repo only, not on npm, and has its own dependencies; the core has none.
+two independent ways. Use either one alone, or both. Import it from
+`syzygy/ai-sdk` and install `ai@^7` next to syzygy, e.g.
+`npm install github:EthanThatOneKid/syzygy ai zod`. The core needs neither.
 
 ### Syzygy as the model
 
@@ -236,8 +268,8 @@ it continues the prompt from your corpus:
 
 ```ts
 import { generateText, isStepCount, jsonSchema, tool } from "ai";
-import { Engine } from "./mod.ts";
-import { createSyzygy } from "./integrations/ai-sdk/mod.ts";
+import { Engine } from "syzygy";
+import { createSyzygy } from "syzygy/ai-sdk";
 
 const engine = Engine.fromDocuments([
   { id: "tides.md", text: "The tide comes in over the dark rocks..." },
@@ -282,7 +314,7 @@ function synthesis and verified code. Each result comes back cited or
 verified. Give them to any model, such as an LLM:
 
 ```ts
-import { syzygyTools } from "./integrations/ai-sdk/mod.ts";
+import { syzygyTools } from "syzygy/ai-sdk";
 
 await generateText({
   model: "anthropic/claude-sonnet-5.5",
