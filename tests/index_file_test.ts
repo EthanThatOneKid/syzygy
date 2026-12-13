@@ -108,11 +108,7 @@ test("load rejects another format or tokenizer version", () => {
   const view = new DataView(bytes.buffer, bytes.byteOffset);
 
   const newerFormat = bytes.slice();
-  new DataView(newerFormat.buffer).setUint32(
-    8,
-    view.getUint32(8, true) + 1,
-    true,
-  );
+  new DataView(newerFormat.buffer).setUint32(8, INDEX_FORMAT_VERSION + 1, true);
   throwsWith(
     () => Store.fromBytes(newerFormat),
     `index format version ${INDEX_FORMAT_VERSION + 1} is not supported`,

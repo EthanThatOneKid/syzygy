@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import {
+  type Backend,
   buildShards,
   type CodeTest,
   Engine,
@@ -11,6 +12,7 @@ import {
   ShardedStore,
   type SourceDocument,
   Store,
+  type StoreOptions,
   synthesize,
   verifyCode,
 } from "../mod.ts";
@@ -36,6 +38,8 @@ Generate options:
   --save-index PATH  Save the corpus index to PATH (then run as usual)
   --shard-tokens N   Split the index into shards of at most N tokens;
                      --save-index then names a directory of shard files
+  --backend NAME     Index --corpus as "suffix-array" (default, fastest)
+                     or "fm-index" (smaller index, slower generation)
   --index PATH       Load a saved index instead of reading --corpus. PATH
                      is a file or a directory of shards; repeat --index to
                      list shard files
@@ -73,6 +77,7 @@ interface Args {
   index: string[];
   saveIndex?: string;
   shardTokens?: number;
+  backend?: string;
   mmap: boolean;
   verify?: boolean;
   prompt?: string;
@@ -122,6 +127,9 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--shard-tokens":
         args.shardTokens = Number(value());
+        break;
+      case "--backend":
+        args.backend = value();
         break;
       case "--mmap":
         args.mmap = true;
@@ -271,6 +279,19 @@ async function main(): Promise<number> {
   ) {
     throw new Error("--shard-tokens needs --save-index and --corpus");
   }
+  if (args.backend !== undefined && args.index.length > 0) {
+    throw new Error("--backend applies to --corpus; an index file has its own");
+  }
+  if (
+    args.backend !== undefined &&
+    args.backend !== "suffix-array" &&
+    args.backend !== "fm-index"
+  ) {
+    throw new Error(
+      `unknown --backend ${args.backend}; use suffix-array or fm-index`,
+    );
+  }
+  const options: StoreOptions = { backend: args.backend as Backend };
   let store: Store | ShardedStore;
   if (args.index.length > 0) {
     const paths: string[] = [];
@@ -292,8 +313,10 @@ async function main(): Promise<number> {
     const documents = await loadCorpus(args.corpus ?? "examples/corpus");
     store =
       args.shardTokens !== undefined
-        ? new ShardedStore(buildShards("corpus", documents, args.shardTokens))
-        : new Store("corpus", documents);
+        ? new ShardedStore(
+            buildShards("corpus", documents, args.shardTokens, options),
+          )
+        : Store.build("corpus", documents, options);
   }
   const engine = new Engine([store]);
   const documents = store.documents;

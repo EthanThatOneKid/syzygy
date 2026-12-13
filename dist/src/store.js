@@ -1,12 +1,209 @@
 import { nodeFsPromises } from "./builtins.js";
+import { FM_SAMPLE_RATE, FMIndex } from "./fm_index.js";
 import { decodeIndex, encodeIndex, } from "./index_file.js";
 import { buildSuffixArray } from "./suffix_array.js";
-import { TOKENIZER_VERSION, tokenize } from "./tokenizer.js";
+import { TOKENIZER_VERSION, tokenize, tokenPattern } from "./tokenizer.js";
 const SEPARATOR = 0;
 const SENTENCE_END = new Set([".", "!", "?"]);
+/** Token ids, suffix array and offsets as flat arrays. */
+class SuffixArrayPositions {
+    backend = "suffix-array";
+    length;
+    #index;
+    #ids;
+    #suffixArray;
+    #starts;
+    #ends;
+    #docOf;
+    #values;
+    constructor(index) {
+        this.#index = index;
+        this.#ids = index.ids;
+        this.#suffixArray = index.suffixArray;
+        this.#starts = index.starts;
+        this.#ends = index.ends;
+        this.#docOf = index.docOf;
+        this.#values = index.vocab;
+        this.length = index.ids.length;
+    }
+    index(vocab) {
+        return { ...this.#index, vocab };
+    }
+    suffixAt(rank) {
+        return this.#suffixArray[rank];
+    }
+    docAt(position) {
+        return this.#docOf[position];
+    }
+    read(position, _docIndex, max) {
+        const out = { values: [], starts: [], ends: [] };
+        for (let i = position; this.#ids[i] !== SEPARATOR && i - position < max; i++) {
+            const value = this.#values[this.#ids[i]];
+            out.values.push(value);
+            out.starts.push(this.#starts[i]);
+            out.ends.push(this.#ends[i]);
+            if (SENTENCE_END.has(value) && out.values.length >= 3)
+                break;
+        }
+        return out;
+    }
+    *idsFrom(position) {
+        for (let i = position; i < this.length && this.#ids[i] !== SEPARATOR; i++) {
+            yield this.#ids[i];
+        }
+    }
+    rangeOfIds(patternIds) {
+        const ids = this.#ids;
+        const compare = (position) => {
+            for (let i = 0; i < patternIds.length; i++) {
+                const id = position + i < ids.length ? ids[position + i] : SEPARATOR;
+                if (id !== patternIds[i])
+                    return id < patternIds[i] ? -1 : 1;
+            }
+            return 0;
+        };
+        const sa = this.#suffixArray;
+        let lo = 0;
+        let hi = sa.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (compare(sa[mid]) < 0)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        const start = lo;
+        hi = sa.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >> 1;
+            if (compare(sa[mid]) <= 0)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        return [start, lo];
+    }
+}
+/** Shared by every FM cursor; each sets `lastIndex` before reading. */
+const TOKEN_SCANNER = tokenPattern();
+/**
+ * An FM-index for search, and the document text for reading forward: a
+ * token's value and offsets come from re-tokenizing its document from the
+ * nearest sampled token offset.
+ */
+class FMPositions {
+    backend = "fm-index";
+    length;
+    #fm;
+    #docOffsets;
+    #documents;
+    #textSamples;
+    #textSampleRate;
+    #idOf;
+    constructor(fm, docOffsets, documents, idOf) {
+        this.#fm = fm;
+        this.#docOffsets = docOffsets;
+        this.#documents = documents;
+        this.#textSamples = fm.data.textSamples;
+        this.#textSampleRate = fm.data.textSampleRate;
+        this.#idOf = idOf;
+        this.length = fm.length;
+    }
+    index(vocab, docOffsets) {
+        return { backend: "fm-index", vocab, docOffsets, fm: this.#fm.data };
+    }
+    rangeOfIds(patternIds) {
+        return this.#fm.range(patternIds);
+    }
+    longestSuffix(ids, maxLength) {
+        return this.#fm.longestSuffix(ids, maxLength);
+    }
+    suffixAt(rank) {
+        return this.#fm.suffixAt(rank);
+    }
+    docAt(position) {
+        const offsets = this.#docOffsets;
+        if (!(position >= 0 && position < this.length))
+            return -1;
+        let lo = 0;
+        let hi = offsets.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (offsets[mid] <= position)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        return position === this.#docEnd(lo) ? -1 : lo;
+    }
+    /** Position of document `docIndex`'s separator. */
+    #docEnd(docIndex) {
+        return ((docIndex + 1 < this.#docOffsets.length
+            ? this.#docOffsets[docIndex + 1]
+            : this.length) - 1);
+    }
+    /**
+     * A scanner whose next match is the token at `position`, and how many
+     * tokens its document has from there.
+     */
+    #seek(position, docIndex) {
+        const first = this.#docOffsets[docIndex];
+        const text = this.#documents[docIndex].text;
+        const rate = this.#textSampleRate;
+        const sample = Math.floor(position / rate) * rate;
+        let from = position;
+        TOKEN_SCANNER.lastIndex = 0;
+        if (sample >= first) {
+            TOKEN_SCANNER.lastIndex = this.#textSamples[sample / rate];
+            from = sample;
+        }
+        else {
+            from = first;
+        }
+        for (; from < position; from++)
+            TOKEN_SCANNER.exec(text);
+        return {
+            text,
+            at: TOKEN_SCANNER.lastIndex,
+            left: this.#docEnd(docIndex) - position,
+        };
+    }
+    read(position, docIndex, max) {
+        const out = { values: [], starts: [], ends: [] };
+        const { text, at, left } = this.#seek(position, docIndex);
+        TOKEN_SCANNER.lastIndex = at;
+        for (let i = 0; i < left && i < max; i++) {
+            const match = TOKEN_SCANNER.exec(text);
+            if (!match)
+                break;
+            const value = match[0].toLowerCase();
+            out.values.push(value);
+            out.starts.push(match.index);
+            out.ends.push(match.index + match[0].length);
+            if (SENTENCE_END.has(value) && out.values.length >= 3)
+                break;
+        }
+        return out;
+    }
+    *idsFrom(position) {
+        const docIndex = this.docAt(position);
+        if (docIndex < 0)
+            return;
+        let { text, at, left } = this.#seek(position, docIndex);
+        for (; left > 0; left--) {
+            TOKEN_SCANNER.lastIndex = at;
+            const match = TOKEN_SCANNER.exec(text);
+            if (!match)
+                return;
+            at = TOKEN_SCANNER.lastIndex;
+            yield this.#idOf(match[0].toLowerCase());
+        }
+    }
+}
 /**
  * A store is a set of documents indexed by one suffix array over their
- * concatenated token ids. Documents are separated by id 0, which no pattern
+ * concatenated token ids, or an FM-index built from it (see
+ * `StoreOptions`). Documents are separated by id 0, which no pattern
  * contains, so a match can never cross a document boundary.
  */
 export class Store {
@@ -15,17 +212,11 @@ export class Store {
     tokenCount;
     /** Set when this store is one shard of a larger corpus. */
     shard;
-    #ids;
-    #suffixArray;
-    /** Character offsets of each token in its document. */
-    #starts;
-    #ends;
+    #positions;
     /** Token id -> value, and value -> id. Id 0 is the separator. */
     #values;
     /** Built on first use: a shard searched through `ShardedStore` never needs it. */
     #vocab;
-    /** Global token index -> document index, or -1 for a separator. */
-    #docOf;
     /** Document index -> global token index of its first token. */
     #docOffsets;
     #byId = new Map();
@@ -35,7 +226,8 @@ export class Store {
     }
     /**
      * Index `documents`. `index` is for `Store.load` and `Store.fromBytes`:
-     * arrays already built from exactly these documents.
+     * arrays already built from exactly these documents. To pick a backend,
+     * use `Store.build`.
      */
     constructor(name, documents, index, shard) {
         this.name = name;
@@ -45,28 +237,30 @@ export class Store {
             this.#byId.set(doc.id, doc);
         const built = index ?? buildIndex(documents);
         this.#values = built.vocab;
-        this.#ids = built.ids;
-        this.#suffixArray = built.suffixArray;
-        this.#starts = built.starts;
-        this.#ends = built.ends;
-        this.#docOf = built.docOf;
         this.#docOffsets = built.docOffsets;
-        this.tokenCount = this.#ids.length - documents.length;
+        this.#positions =
+            "fm" in built
+                ? new FMPositions(new FMIndex(built.fm), built.docOffsets, documents, (value) => this.#idOf(value))
+                : new SuffixArrayPositions(built);
+        if (built.docOffsets.length !== documents.length) {
+            throw new Error("index is corrupt: section lengths disagree");
+        }
+        this.tokenCount = this.#positions.length - documents.length;
+    }
+    /** Index `documents` with the backend `options` picks. */
+    static build(name, documents, options = {}) {
+        return new Store(name, documents, buildIndex(documents, [""], options));
+    }
+    /** Which index this store searches. */
+    get backend() {
+        return this.#positions.backend;
     }
     /** The store as index-file bytes; see `src/index_file.ts`. */
     toBytes() {
         return encodeIndex({
             name: this.name,
             documents: this.documents,
-            index: {
-                vocab: this.#values,
-                ids: this.#ids,
-                suffixArray: this.#suffixArray,
-                starts: this.#starts,
-                ends: this.#ends,
-                docOf: this.#docOf,
-                docOffsets: this.#docOffsets,
-            },
+            index: this.#positions.index(this.#values, this.#docOffsets),
             shard: this.shard,
         }, TOKENIZER_VERSION);
     }
@@ -96,18 +290,22 @@ export class Store {
     get vocab() {
         return this.#values;
     }
-    /** Token ids of `pattern`, or null when a value is not in the store. */
-    idsOf(pattern) {
+    /** Id of a token value, or -1 when the store does not have it. */
+    #idOf(value) {
         if (!this.#vocab) {
             this.#vocab = new Map();
             for (let id = 1; id < this.#values.length; id++) {
                 this.#vocab.set(this.#values[id], id);
             }
         }
+        return this.#vocab.get(value) ?? -1;
+    }
+    /** Token ids of `pattern`, or null when a value is not in the store. */
+    idsOf(pattern) {
         const ids = [];
         for (const value of pattern) {
-            const id = this.#vocab.get(value);
-            if (id === undefined)
+            const id = this.#idOf(value);
+            if (id < 0)
                 return null;
             ids.push(id);
         }
@@ -115,23 +313,32 @@ export class Store {
     }
     /** Token id at a position; 0 is a separator, and past the end reads as one. */
     idAt(position) {
-        return position < this.#ids.length ? this.#ids[position] : SEPARATOR;
+        return this.#positions.idsFrom(position).next().value ?? SEPARATOR;
+    }
+    /** Token ids from `position` up to the end of its document. */
+    idsFrom(position) {
+        return this.#positions.idsFrom(position);
     }
     /** The position at a rank in the suffix array. */
     suffixAt(rank) {
-        return this.#suffixArray[rank];
+        return this.#positions.suffixAt(rank);
     }
     /** Global start positions of every occurrence of `pattern`, or []. */
     occurrences(pattern) {
         const [lo, hi] = this.#patternRange(pattern);
-        return Array.from(this.#suffixArray.subarray(lo, hi));
+        const out = [];
+        for (let rank = lo; rank < hi; rank++)
+            out.push(this.suffixAt(rank));
+        return out;
     }
     /**
      * The document and token index at a global position (as `occurrences`
      * returns), or null at a separator between documents.
      */
     locate(position) {
-        const docIndex = this.#docOf[position];
+        if (!(position >= 0 && position < this.#positions.length))
+            return null;
+        const docIndex = this.#positions.docAt(position);
         if (docIndex === undefined || docIndex < 0)
             return null;
         return {
@@ -147,9 +354,15 @@ export class Store {
     /**
      * Length of the longest suffix of `context` that occurs in this store,
      * capped at `maxLength`. Monotonic — if a suffix of length L occurs, every
-     * shorter suffix occurs too — so this binary-searches the length.
+     * shorter suffix occurs too — so a suffix array binary-searches the
+     * length, and an FM-index extends its backward search token by token.
      */
     longestSuffixMatch(context, maxLength) {
+        const positions = this.#positions;
+        if (positions instanceof FMPositions) {
+            const tail = context.slice(Math.max(0, context.length - maxLength));
+            return positions.longestSuffix(tail.map((value) => this.#idOf(value)), maxLength);
+        }
         let lo = 0;
         let hi = Math.min(context.length, maxLength);
         while (lo < hi) {
@@ -179,7 +392,7 @@ export class Store {
         // cost time proportional to corpus size.
         const spans = [];
         for (const rank of sampleRanks(lo, hi, maxOccurrences)) {
-            spans.push(this.spanAt(this.#suffixArray[rank], matchLength, spanTokens));
+            spans.push(this.spanAt(this.suffixAt(rank), matchLength, spanTokens));
         }
         return groupSpans(spans, matchLength);
     }
@@ -191,34 +404,29 @@ export class Store {
      */
     spanAt(position, matchLength, spanTokens) {
         const spanStart = position + matchLength;
-        const docIndex = this.#docOf[spanStart];
+        const docIndex = this.#positions.docAt(spanStart);
         if (docIndex < 0)
             return null; // Context ended exactly at a document end.
-        const text = this.documents[docIndex].text;
-        let end = spanStart;
-        while (this.#ids[end] !== SEPARATOR && end - spanStart < spanTokens) {
-            const value = this.#values[this.#ids[end]];
-            end++;
-            if (SENTENCE_END.has(value) && end - spanStart >= 3)
-                break;
-        }
-        if (end === spanStart)
+        const read = this.#positions.read(spanStart, docIndex, spanTokens);
+        const length = read.values.length;
+        if (length === 0)
             return null;
-        const values = [];
+        const text = this.documents[docIndex].text;
         const texts = [];
-        for (let i = spanStart; i < end; i++) {
-            values.push(this.#values[this.#ids[i]]);
-            texts.push(text.slice(this.#starts[i], this.#ends[i]));
+        for (let i = 0; i < length; i++) {
+            texts.push(text.slice(read.starts[i], read.ends[i]));
         }
+        const start = read.starts[0];
+        const end = read.ends[length - 1];
         return {
-            values,
+            values: read.values,
             texts,
-            quote: text.slice(this.#starts[spanStart], this.#ends[end - 1]),
+            quote: text.slice(start, end),
             source: {
                 store: this.name,
                 document: this.documents[docIndex].id,
-                start: this.#starts[spanStart],
-                end: this.#ends[end - 1],
+                start,
+                end,
             },
         };
     }
@@ -231,33 +439,7 @@ export class Store {
     }
     /** Suffix-array range [lo, hi) of suffixes starting with `patternIds`. */
     rangeOfIds(patternIds) {
-        const compare = (position) => {
-            for (let i = 0; i < patternIds.length; i++) {
-                const id = position + i < this.#ids.length ? this.#ids[position + i] : SEPARATOR;
-                if (id !== patternIds[i])
-                    return id < patternIds[i] ? -1 : 1;
-            }
-            return 0;
-        };
-        let lo = 0;
-        let hi = this.#suffixArray.length;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (compare(this.#suffixArray[mid]) < 0)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        const start = lo;
-        hi = this.#suffixArray.length;
-        while (lo < hi) {
-            const mid = (lo + hi) >> 1;
-            if (compare(this.#suffixArray[mid]) <= 0)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        return [start, lo];
+        return this.#positions.rangeOfIds(patternIds);
     }
 }
 /**
@@ -323,8 +505,10 @@ function mapFile(path) {
 /**
  * Tokenize, assign ids, and sort: the work `Store.load` skips. Ids continue
  * from `vocab` (which is not changed), so shards built in turn share ids.
+ * With `backend: "fm-index"`, the suffix array becomes an FM-index and the
+ * per-token arrays are dropped.
  */
-export function buildIndex(documents, baseVocab = [""]) {
+export function buildIndex(documents, baseVocab = [""], options = {}) {
     const vocab = [...baseVocab];
     const idOf = new Map();
     for (let id = 1; id < vocab.length; id++)
@@ -354,10 +538,23 @@ export function buildIndex(documents, baseVocab = [""]) {
         docOf.push(-1);
     });
     const idArray = Int32Array.from(ids);
+    const suffixArray = buildSuffixArray(idArray);
+    const backend = options.backend ?? "suffix-array";
+    if (backend === "fm-index") {
+        const rate = options.sampleRate ?? FM_SAMPLE_RATE;
+        if (!(Number.isInteger(rate) && rate >= 1)) {
+            throw new Error(`sample rate must be a positive integer, got ${rate}`);
+        }
+        const fm = FMIndex.build(idArray, suffixArray, Int32Array.from(starts), vocab.length, rate, rate);
+        return { backend, vocab, docOffsets, fm: fm.data };
+    }
+    if (backend !== "suffix-array") {
+        throw new Error(`unknown backend ${backend}; use "suffix-array" or "fm-index"`);
+    }
     return {
         vocab,
         ids: idArray,
-        suffixArray: buildSuffixArray(idArray),
+        suffixArray,
         starts: Int32Array.from(starts),
         ends: Int32Array.from(ends),
         docOf: Int32Array.from(docOf),

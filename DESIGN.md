@@ -135,7 +135,8 @@ sections that each start on an 8-byte boundary:
   of everything after the header, and the file length.
 - **Token arrays:** token ids, suffix array, each token's start and end
   character offsets, each token's document, and each document's first token.
-  All are raw little-endian Int32.
+  All are raw little-endian Int32. An FM-index store has its own arrays instead (see
+  [Large corpora](#large-corpora)).
 - **Strings:** store name, document ids and vocabulary as small JSON
   sections, and the documents' text as one UTF-8 section.
 - **Shard:** for a shard of a larger corpus, its number, the shard count and
@@ -156,20 +157,23 @@ Why this shape:
   same with no copy, which is what
   [#27](https://github.com/EthanThatOneKid/syzygy/issues/27) needs.
 - **One store per file.** A shard is a store, so a sharded corpus is a set of
-  these files. Tagged sections let a later version add one, such as an
-  FM-index, without moving the others.
+  these files. Tagged sections let a later version add one without moving
+  the others.
 
 The store itself now keeps tokens as these flat arrays rather than token
 objects, so a freshly built store also uses less heap.
 
 Format version 2 added the shard section and the separator order above.
-Version 1 files are refused with "rebuild the index".
+Version 1 files are refused with "rebuild the index". Version 3 is an
+FM-index store (see [Large corpora](#large-corpora)); suffix-array stores are
+still written as version 2.
 
 ### Large corpora
 
 Two things let a corpus outgrow the heap
 ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)): memory-mapped
-loading and shards. An FM-index is not done yet.
+loading and shards, and an FM-index makes the index itself several times
+smaller.
 
 **Memory-mapped loading.** `Store.load(path, { mmap: true })` maps the file
 with `Bun.mmap` (a private mapping, so nothing can write back to it). The
@@ -222,28 +226,46 @@ above it.
 Each lookup costs one binary search per shard, so generation slows as shards
 are added.
 
-**FM-index: not yet.** Today a store keeps five Int32 arrays, 20 bytes per
-token. An FM-index would replace two of them, the ids and the suffix array
-(8 bytes per token), with the Burrows-Wheeler transform in a wavelet tree
-(about log2 of the vocabulary in bits per token, 15 bits for 20,000 words,
-plus rank tables) and a suffix array sampled every 32 entries (1 bit per
-token). That is roughly 2.5 to 3 bytes per token instead of 8, an estimate,
-not a measurement. The start, end and document arrays (12 bytes per token)
-would stay, so a whole index would shrink by about a quarter, not by
-several times, unless offsets were also compressed. What blocks it:
+**FM-index.** `Store.build(name, docs, { backend: "fm-index" })` (CLI
+`--backend fm-index`) swaps the five per-token arrays for an FM-index
+(`src/fm_index.ts`). Results are identical: the same ranges, positions,
+candidates, spans and `generate` output, built, loaded, mapped or sharded.
+What it keeps:
 
-- **Forward reads.** Candidates read up to 12 tokens after each occurrence
-  and order hits by the tokens that follow. An FM-index searches backward
-  and recovers a position by walking up to 32 LF steps. Each of up to 400
-  sampled occurrences per lookup would pay that, plus a forward extract.
-- **No dependencies.** The wavelet tree and rank/select structures must be
-  written and tested here.
-- **Construction.** The BWT comes from the suffix array, so it can be built
-  per shard with what exists; one FM-index over a corpus bigger than memory
-  would need external-memory construction.
+- **The BWT in a wavelet matrix.** One bitvector per bit of a token id (15
+  for a 20,000-word vocabulary), each with a 32-bit count every 256 bits.
+  Backward search reads a pattern right to left, two rank queries per level
+  per token. The longest suffix match extends one token at a time instead of
+  binary-searching lengths.
+- **Sampled suffix array.** Rows whose position is a multiple of 16, and every
+  row that starts a document. Locate walks LF steps to the nearest sample, at
+  most 15. Separators sort by position, so LF across one would be wrong;
+  sampling every document start means locate never crosses one.
+- **Sampled token offsets.** The character offset of every 16th token. To read
+  a span, the store re-tokenizes the document text from the nearest sample:
+  the text is in the file anyway, and it gives the values and exact offsets.
+  Provenance is unchanged, because the offsets come from the same tokenizer
+  run over the same text. The tokenizer pattern has no lookbehind, so starting
+  a scan at a token gives the same tokens as starting at the document.
+- **Document offsets.** A position's document is a binary search over them.
 
-With memory mapping, the index no longer has to fit in the heap, only on
-disk, so an FM-index is now a size win, not a fit-in-memory requirement.
+On a 1M-token synthetic corpus that measured 2.8 bytes per token instead of
+20: 2.1 for the wavelet matrix, 0.26 for sampled positions, 0.25 for sampled
+offsets, 0.14 for the sampled-row bitvector. With the text, the file is 9.5
+bytes per token instead of 26.6. One rate, `sampleRate`, sets both samples;
+lower is faster and bigger. The BWT is built from the suffix
+array, so building needs the same memory as before, then drops the arrays.
+
+The cost is speed. Every candidate occurrence pays up to 15 LF steps and a
+short re-tokenization, where the suffix array reads two arrays. Measured
+numbers are in the README's Performance section.
+
+Files: a suffix-array store is still written as format version 2, unchanged,
+so older readers read it. An FM-index store is version 3, with its own
+sections, so an older reader rejects it by version ("rebuild the index")
+instead of calling it corrupt. Section tags alone would not do that: a
+version 2 reader would report a missing section. The header has no spare
+field for a backend tag, and the version is what older readers check.
 
 ### Candidate generation and scoring
 

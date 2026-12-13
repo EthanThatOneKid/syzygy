@@ -64,9 +64,28 @@ export interface Span {
     quote: string;
     source: SpanSource;
 }
+/** How a store finds a pattern's occurrences; see `StoreOptions`. */
+export type Backend = "suffix-array" | "fm-index";
+/** How `Store.build` and `buildShards` index documents. */
+export interface StoreOptions {
+    /**
+     * `"suffix-array"` (default) keeps token ids, a suffix array and each
+     * token's offsets: 20 bytes per token, fastest to search. `"fm-index"`
+     * keeps a compressed index and re-reads tokens from the document text:
+     * a much smaller index, slower to generate from. Both give identical
+     * results.
+     */
+    backend?: Backend;
+    /**
+     * FM-index only: sample every this-many-th suffix-array entry and token
+     * offset. Lower is faster and larger. Default 16.
+     */
+    sampleRate?: number;
+}
 /**
  * A store is a set of documents indexed by one suffix array over their
- * concatenated token ids. Documents are separated by id 0, which no pattern
+ * concatenated token ids, or an FM-index built from it (see
+ * `StoreOptions`). Documents are separated by id 0, which no pattern
  * contains, so a match can never cross a document boundary.
  */
 export declare class Store implements SpanSearch {
@@ -80,9 +99,14 @@ export declare class Store implements SpanSearch {
     document(id: string): SourceDocument | undefined;
     /**
      * Index `documents`. `index` is for `Store.load` and `Store.fromBytes`:
-     * arrays already built from exactly these documents.
+     * arrays already built from exactly these documents. To pick a backend,
+     * use `Store.build`.
      */
     constructor(name: string, documents: SourceDocument[], index?: StoreIndex, shard?: ShardInfo);
+    /** Index `documents` with the backend `options` picks. */
+    static build(name: string, documents: SourceDocument[], options?: StoreOptions): Store;
+    /** Which index this store searches. */
+    get backend(): Backend;
     /** The store as index-file bytes; see `src/index_file.ts`. */
     toBytes(): Uint8Array;
     /**
@@ -106,6 +130,8 @@ export declare class Store implements SpanSearch {
     idsOf(pattern: string[]): number[] | null;
     /** Token id at a position; 0 is a separator, and past the end reads as one. */
     idAt(position: number): number;
+    /** Token ids from `position` up to the end of its document. */
+    idsFrom(position: number): Iterator<number>;
     /** The position at a rank in the suffix array. */
     suffixAt(rank: number): number;
     /** Global start positions of every occurrence of `pattern`, or []. */
@@ -123,7 +149,8 @@ export declare class Store implements SpanSearch {
     /**
      * Length of the longest suffix of `context` that occurs in this store,
      * capped at `maxLength`. Monotonic — if a suffix of length L occurs, every
-     * shorter suffix occurs too — so this binary-searches the length.
+     * shorter suffix occurs too — so a suffix array binary-searches the
+     * length, and an FM-index extends its backward search token by token.
      */
     longestSuffixMatch(context: string[], maxLength: number): number;
     /**
@@ -155,5 +182,7 @@ export declare function readIndex(path: string, options?: LoadOptions): Promise<
 /**
  * Tokenize, assign ids, and sort: the work `Store.load` skips. Ids continue
  * from `vocab` (which is not changed), so shards built in turn share ids.
+ * With `backend: "fm-index"`, the suffix array becomes an FM-index and the
+ * per-token arrays are dropped.
  */
-export declare function buildIndex(documents: SourceDocument[], baseVocab?: readonly string[]): StoreIndex;
+export declare function buildIndex(documents: SourceDocument[], baseVocab?: readonly string[], options?: StoreOptions): StoreIndex;

@@ -29,11 +29,13 @@ export type {
 } from "./src/engine.ts";
 export { Store } from "./src/store.ts";
 export type {
+  Backend,
   CandidateSpan,
   LoadOptions,
   SourceDocument,
   SpanSearch,
   SpanSource,
+  StoreOptions,
 } from "./src/store.ts";
 export {
   buildShards,
@@ -42,7 +44,12 @@ export {
   ShardedStore,
 } from "./src/sharded.ts";
 export { INDEX_FORMAT_VERSION } from "./src/index_file.ts";
-export type { ShardInfo, StoreIndex } from "./src/index_file.ts";
+export type {
+  FMStoreIndex,
+  ShardInfo,
+  StoreIndex,
+  SuffixArrayIndex,
+} from "./src/index_file.ts";
 export { buildSuffixArray } from "./src/suffix_array.ts";
 export {
   detokenize,

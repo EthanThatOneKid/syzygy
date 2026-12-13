@@ -19,6 +19,15 @@ export function tokenize(text) {
     }
     return tokens;
 }
+/**
+ * A fresh global copy of the token pattern. Set `lastIndex` to a token's
+ * start and `exec` reads the same tokens `tokenize` finds from there on:
+ * the pattern has no lookbehind, so where a scan starts does not change
+ * what matches at a token's start.
+ */
+export function tokenPattern() {
+    return new RegExp(TOKEN_PATTERN.source, "g");
+}
 export function tokenValues(text) {
     return tokenize(text).map((token) => token.value);
 }

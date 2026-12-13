@@ -1,12 +1,13 @@
-import { type CandidateSpan, type LoadOptions, type SourceDocument, type SpanSearch, Store } from "./store.ts";
+import { type CandidateSpan, type LoadOptions, type SourceDocument, type SpanSearch, Store, type StoreOptions } from "./store.ts";
 /** Most positions one shard's Int32 arrays can address. */
 export declare const MAX_SHARD_TOKENS: number;
 /**
  * Split `documents` into shards of at most `shardTokens` positions each
  * (tokens plus one separator per document). Documents are never split, so a
- * document longer than `shardTokens` gets a shard of its own.
+ * document longer than `shardTokens` gets a shard of its own. `options`
+ * picks the backend, as for `Store.build`.
  */
-export declare function buildShards(name: string, documents: SourceDocument[], shardTokens: number): Store[];
+export declare function buildShards(name: string, documents: SourceDocument[], shardTokens: number, options?: StoreOptions): Store[];
 /**
  * Several shards of one corpus, searched as one store. Positions from
  * `occurrences` and `locate` are corpus-wide: shard after shard, each

@@ -24,11 +24,21 @@
  *
  * Version 2 changed the suffix order (separators sort by position) and added
  * SHRD.
+ *
+ * Version 3 is a store with the FM-index backend: FMIX (sizes and sample
+ * rates, JSON), FMCT (symbol counts), FMWM (wavelet matrix), FMSB (sampled
+ * rows), FMSA (sampled positions) and FMTS (sampled token offsets) instead
+ * of IDS, SUFA, STRT, ENDS and DOCS. A suffix-array store is still written
+ * as version 2, byte for byte as before, so older readers keep reading it,
+ * and they reject an FM-index file by its version instead of calling it
+ * corrupt.
  */
+import type { FMIndexData } from "./fm_index.ts";
 /** Bump on any change an older reader cannot read. */
-export declare const INDEX_FORMAT_VERSION = 2;
-/** Everything a store needs to answer queries, as flat arrays. */
-export interface StoreIndex {
+export declare const INDEX_FORMAT_VERSION = 3;
+/** Everything a suffix-array store needs to answer queries, as flat arrays. */
+export interface SuffixArrayIndex {
+    backend?: "suffix-array";
     /** Token value of each id; entry 0 is the document separator. */
     vocab: string[];
     /** Token ids of every document, each followed by separator id 0. */
@@ -44,6 +54,17 @@ export interface StoreIndex {
     /** Global index of each document's first token. */
     docOffsets: Int32Array;
 }
+/** Everything an FM-index store needs; see `src/fm_index.ts`. */
+export interface FMStoreIndex {
+    backend: "fm-index";
+    /** Token value of each id; entry 0 is the document separator. */
+    vocab: string[];
+    /** Global index of each document's first token. */
+    docOffsets: Int32Array;
+    fm: FMIndexData;
+}
+/** A saved store's index, for either backend. */
+export type StoreIndex = SuffixArrayIndex | FMStoreIndex;
 /** Where a shard sits in its corpus. */
 export interface ShardInfo {
     /** 0-based shard number. */
