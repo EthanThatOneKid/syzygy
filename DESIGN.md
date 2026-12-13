@@ -156,5 +156,7 @@ a diversity term is the obvious next step for prose.
 Self-reported numbers are how we got here, so Syzygy's should be reproducible: a
 known-answer set over a fixed public corpus, a synthesis set with hidden tests,
 and a coverage/refusal set (prompts the corpus cannot answer, where refusing is
-the correct behavior). Until that harness exists, treat every quality claim in
-this repo — including this sentence — as unmeasured.
+the correct behavior). `bun run eval` runs these suites in CI, graded against
+a committed baseline; see [Evaluation](README.md#evaluation). They are small and
+written by the author, so treat a score as a regression guard, not proof of
+quality.

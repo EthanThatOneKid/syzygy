@@ -9,8 +9,9 @@ instead of inventing text.
 The name is a real word: see [The name](#the-name).
 
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
-> API, lanes and [AI SDK integration](integrations/ai-sdk) work. Tests run
-> locally; there is no CI yet. Corpora must fit in memory. Planned work, in
+> API, lanes and [AI SDK integration](integrations/ai-sdk) work. CI runs the
+> tests and a scored [evaluation](#evaluation) on every push and pull request.
+> Corpora must fit in memory. Planned work, in
 > priority order, is in [#36](https://github.com/EthanThatOneKid/syzygy/issues/36). See
 > [Strengths and limitations](#strengths-and-limitations).
 
@@ -424,15 +425,53 @@ Syzygy combines old ideas. In rough historical order:
 bun test          # no dependencies
 bun check         # type-check
 bun fmt           # format
+bun run eval      # score the core against eval/baseline.json
 bun run bench     # throughput on examples/corpus, or pass a folder
 ```
 
 `bun test` runs the core tests only (see `bunfig.toml`). The AI SDK
-integration has its own:
+integration has its own tests and its tool-calling eval:
 
 ```sh
-cd integrations/ai-sdk && bun install && bun test
+cd integrations/ai-sdk && bun install && bun test && bun run eval
 ```
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs all of these
+except the benchmark, plus `bun fmt --check`, on every push to `main` and every
+pull request.
+
+### Evaluation
+
+`bun run eval` scores five suites over the shipped corpus. It is deterministic
+(greedy decoding, fixed cases) and exits 1 if any suite scores below
+[`eval/baseline.json`](eval/baseline.json).
+
+| Suite          | What a case checks                                           | Baseline |
+| -------------- | ------------------------------------------------------------ | -------: |
+| `continuation` | a prompt with one right answer continues with it             |      6/6 |
+| `refusal`      | uncovered prompts refuse, covered ones don't                 |      7/7 |
+| `math`         | exact answers, and rejection of anything not arithmetic      |    13/13 |
+| `synthesis`    | examples give the expected program, right on held-out inputs |    13/14 |
+| `agreement`    | how much of the source text greedy decoding reproduces       |   0.7276 |
+
+**Agreement** is the quality score for continuations. Each prompt is the first
+5 tokens of a sentence in `tides.md` or `garden.md`; the reference is the 20
+tokens that follow it there. A case scores the share of the reference the
+output matches before it first diverges, and the suite is the mean over 29
+cases. It also reports, ungated, the share of exact cases, spans per case, the
+share of seams that continue the same passage, and provenance (any broken
+citation fails the suite).
+
+Its limits: it rewards faithful copying, not good new text. Some prompts occur
+twice with different continuations, so 1.0 is out of reach. The corpus is 807
+tokens, so one case moves the score by about 0.03. Use it to compare stitching
+strategies on the same corpus (for example greedy against beam search, #31),
+not as an absolute measure of quality.
+
+The failing synthesis case is real: `[1,2] -> 7; [3] -> 7` was meant as
+`2 * sum(e) + 1`, but synthesis returns `-1 * sum(e) + 10`, which also fits.
+After a change that raises a score, run `bun run eval --update` and commit the
+new baseline. `--verbose` prints every case; `--json` prints the scores.
 
 ## License
 

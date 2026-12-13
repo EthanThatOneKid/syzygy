@@ -7,7 +7,13 @@ suite that runs in about a second.
 bun test
 bun check
 bun fmt
+bun run eval
 ```
+
+CI runs all four, and the AI SDK integration's tests and eval, on every pull
+request. `bun run eval` fails if a suite scores below `eval/baseline.json`. If
+your change improves a score, run `bun run eval --update` and commit the new
+baseline with it.
 
 Ground rules:
 
@@ -24,6 +30,6 @@ Ground rules:
 - New lanes need a verifier. If a lane cannot check its own output, it does not
   ship.
 
-Good first issues are the roadmap items in the README, especially the evaluation
-harness: known-answer, synthesis, and refusal benchmarks over a fixed corpus,
-with strict grading.
+Good first issues are the roadmap items in
+[#36](https://github.com/EthanThatOneKid/syzygy/issues/36). Score any change to
+generation with `bun run eval`.
