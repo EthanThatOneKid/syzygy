@@ -1,6 +1,4 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { nodeFsPromises, nodeOs, nodePath } from "./builtins.ts";
 import type { SourceDocument } from "./store.ts";
 import { keywords } from "./tokenizer.ts";
 
@@ -165,6 +163,9 @@ export async function runHarness(
   command: (paths: HarnessPaths) => string[],
 ): Promise<CodeRunResult> {
   requireBun("The code lane");
+  const { mkdtemp, realpath, rm, writeFile } = nodeFsPromises("The code lane");
+  const { tmpdir } = nodeOs("The code lane");
+  const { join } = nodePath("The code lane");
   let dir: string | undefined;
   try {
     dir = await realpath(await mkdtemp(join(tmpdir(), "syzygy-sandbox-")));

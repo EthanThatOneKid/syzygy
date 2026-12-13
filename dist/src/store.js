@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { nodeFsPromises } from "./builtins.js";
 import { decodeIndex, encodeIndex, } from "./index_file.js";
 import { buildSuffixArray } from "./suffix_array.js";
 import { TOKENIZER_VERSION, tokenize } from "./tokenizer.js";
@@ -81,7 +81,7 @@ export class Store {
     }
     /** Write the index to `path`, to `Store.load` later. */
     async save(path) {
-        await writeFile(path, this.toBytes());
+        await nodeFsPromises("Store.save").writeFile(path, this.toBytes());
     }
     /** Load an index written by `save`; see `LoadOptions`. */
     static async load(path, options = {}) {
@@ -293,6 +293,7 @@ export function groupSpans(spans, matchLength) {
 /** Read and decode an index file; see `LoadOptions`. */
 export async function readIndex(path, options = {}) {
     if (!options.mmap) {
+        const { readFile } = nodeFsPromises("Loading an index file");
         return decodeIndex(await readFile(path), TOKENIZER_VERSION, {
             verify: options.verify ?? true,
         });

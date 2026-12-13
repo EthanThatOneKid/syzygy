@@ -1,0 +1,7 @@
+// Wrangler config for the Worker smoke test. No compatibility_flags, so no
+// nodejs_compat: the bundle must not need any Node built-in.
+{
+  "name": "syzygy-smoke",
+  "main": "smoke-worker.mjs",
+  "compatibility_date": "2025-09-01",
+}

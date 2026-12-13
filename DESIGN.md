@@ -274,6 +274,17 @@ a diversity term is the obvious next step for prose.
   documents, ranked by keyword overlap (camelCase-aware), then executed against caller-supplied tests in an isolated subprocess. First full pass wins; the number
   rejected first is reported.
 
+### Runtimes
+
+No module imports a Node built-in at the top. Functions that touch files or
+processes fetch `node:fs`, `node:os` or `node:path` when called, through
+`process.getBuiltinModule` (`src/builtins.ts`). So the library loads in a
+browser or a Cloudflare Worker, and only those functions fail there, with an
+error that names the missing module. `getBuiltinModule` is synchronous, so sync
+APIs such as `selectCodeRunner` keep their signatures, and it is not an import,
+so bundlers have nothing to resolve or stub. Node gained it in 22.3 and 20.16;
+Bun and Deno have it.
+
 ## Security notes
 
 - Corpus text is data, never instructions: it is tokenized and copied, not

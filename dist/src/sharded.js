@@ -18,8 +18,7 @@
  * of the same occurrences, so candidates and their counts can differ. At or
  * under `maxOccurrences` every occurrence is read and results are identical.
  */
-import { readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { nodeFsPromises, nodePath } from "./builtins.js";
 import { buildIndex, groupSpans, readIndex, sampleRanks, Store, } from "./store.js";
 import { tokenize } from "./tokenizer.js";
 /** Most positions one shard's Int32 arrays can address. */
@@ -152,6 +151,8 @@ export class ShardedStore {
      * so on. Returns the paths written.
      */
     async save(dir) {
+        const { writeFile } = nodeFsPromises("ShardedStore.save");
+        const { join } = nodePath("ShardedStore.save");
         const paths = [];
         for (const [i, shard] of this.shards.entries()) {
             const path = join(dir, `shard-${String(i).padStart(5, "0")}.syz`);
@@ -328,6 +329,8 @@ export function allocate(sizes, take) {
 }
 /** Index files under `dir` (`*.syz`), sorted by name. */
 export async function indexFilesIn(dir) {
+    const { readdir } = nodeFsPromises("indexFilesIn");
+    const { join } = nodePath("indexFilesIn");
     const entries = await readdir(dir, { withFileTypes: true });
     return entries
         .filter((entry) => entry.isFile() && entry.name.endsWith(".syz"))

@@ -148,3 +148,56 @@ jobs:
               bun x tsc -p . ;;
             deno) deno check smoke-types.ts ;;
           esac
+
+  # Installs this commit from GitHub like `install`, then bundles
+  # scripts/smoke-web.mjs (both subpaths, generateText included) for the
+  # browser with esbuild and runs it in Playwright browsers, and for
+  # Cloudflare Workers with wrangler and runs it in workerd. No nodejs_compat,
+  # no Cloudflare account. Both fail if the bundle needs a Node built-in.
+  web:
+    name: web (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            browsers: chromium firefox webkit
+            worker: true
+          - os: macos-latest
+            browsers: chromium
+          - os: windows-latest
+            browsers: chromium
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      REPO: ${{ github.repository }}
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Make a fresh project
+        run: |
+          app="$RUNNER_TEMP/app"
+          mkdir "$app"
+          cp scripts/smoke-web.mjs scripts/smoke-browser.mjs scripts/smoke-worker.mjs scripts/smoke-worker.jsonc scripts/smoke-worker-run.mjs "$app/"
+          echo '{ "type": "module" }' > "$app/package.json"
+          echo "APP=$app" >> "$GITHUB_ENV"
+      - name: Install from GitHub
+        working-directory: ${{ env.APP }}
+        run: npm install "github:$REPO#$SHA" ai esbuild playwright ${{ matrix.worker && 'wrangler' || '' }}
+      - name: Install browsers
+        working-directory: ${{ env.APP }}
+        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browsers }}
+      - name: Run in browsers
+        working-directory: ${{ env.APP }}
+        run: node smoke-browser.mjs ${{ matrix.browsers }}
+      - if: matrix.worker
+        name: Run in Cloudflare Workers (workerd, no nodejs_compat)
+        working-directory: ${{ env.APP }}
+        run: node smoke-worker-run.mjs
