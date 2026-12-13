@@ -8,6 +8,7 @@
         "@ai-sdk/provider": "^4.0.40",
         "ai": "^7.1.5",
         "typescript": "^7.0.2",
+        "zod": "^4.1.8",
       },
       "peerDependencies": {
         "@ai-sdk/provider": "^4",
