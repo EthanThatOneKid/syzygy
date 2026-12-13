@@ -5,13 +5,18 @@
  * an ordinary developer tool with an enum schema.
  *
  *   bun run eval.ts [--set original|holdout|multi] [--verbose]
+ *   bun run eval.ts --update    write the current scores to eval-baseline.json
  *
  * "original" is the set from #3, which #6 was tuned on; "holdout" (#7) is
  * never tuned against. "multi" (#13) has requests with several asks, and
  * requests that must not be split. All three run by default.
+ *
+ * Each set and setup is graded against eval-baseline.json. The run exits 1
+ * on fewer right calls, or more wrong or out-of-scope calls. Everything is
+ * deterministic: the syzygy model, no network.
  */
 import { generateText, isStepCount, jsonSchema, tool } from "ai";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Engine, evaluateMath, parseSynthSpec } from "../../mod.ts";
 import {
@@ -27,6 +32,7 @@ import {
 } from "../../experiments/tool-router/multi.ts";
 import { createSyzygy, syzygyTools } from "./mod.ts";
 
+const BASELINE = "eval-baseline.json";
 const verbose = process.argv.includes("--verbose");
 const setArg = process.argv[process.argv.indexOf("--set") + 1];
 const SETS: Record<string, Case[]> = { original: CASES, holdout: HOLDOUT };
@@ -167,11 +173,14 @@ function argsRight(e: Case["expected"], input: Record<string, unknown>) {
 
 type Row = { wording: Wording; tool: boolean; args: boolean; refused: boolean };
 
+/** What the baseline gates: right calls, wrong calls, and calls on out-of-scope requests. */
+type Score = { right: number; wrong: number; outOfScope: number };
+
 async function runSet(
   name: string,
   cases: Case[],
   tools: (typeof CONFIGS)[keyof typeof CONFIGS],
-): Promise<void> {
+): Promise<Score> {
   console.log(`\n## ${name} (${cases.length} requests)\n`);
   const rows: Row[] = [];
   for (const c of cases) {
@@ -226,6 +235,11 @@ async function runSet(
   console.log(
     `\nOut of scope with no call: ${pct(oos.filter((r) => r.refused).length, oos.length)}`,
   );
+  return {
+    right: inScope.filter((r) => r.args).length,
+    wrong: inScope.filter((r) => !r.refused && !r.args).length,
+    outOfScope: oos.filter((r) => !r.refused).length,
+  };
 }
 
 type MultiRow = { kind: MultiKind; outcome: "right" | "fewer" | "wrong" };
@@ -282,12 +296,20 @@ async function runMulti(
   return rows;
 }
 
+/** Scores by set, then by setup. */
+const scores: Record<string, Record<string, Score>> = {};
+
 for (const [config, tools] of Object.entries(CONFIGS)) {
   for (const name of selected) {
     if (name === "multi") continue;
     if (!SETS[name])
       throw new Error(`unknown set "${name}"; use original, holdout or multi`);
-    await runSet(`${name}, ${config}`, SETS[name], tools);
+    scores[name] ??= {};
+    scores[name][config] = await runSet(
+      `${name}, ${config}`,
+      SETS[name],
+      tools,
+    );
   }
 }
 
@@ -302,6 +324,16 @@ if (selected.includes("multi")) {
   const table: string[] = [];
   for (const [config, tools] of Object.entries(CONFIGS)) {
     const rows = await runMulti(MULTI, tools);
+    const inScope = rows.filter((r) => r.kind !== "out-of-scope");
+    scores.multi ??= {};
+    scores.multi[config] = {
+      right: inScope.filter((r) => r.outcome === "right").length,
+      wrong: inScope.filter((r) => r.outcome === "wrong").length,
+      // An out-of-scope request expects no call, so anything but "right" is a call.
+      outOfScope: rows.filter(
+        (r) => r.kind === "out-of-scope" && r.outcome !== "right",
+      ).length,
+    };
     const cells = kinds.map((kind) => {
       const of = rows.filter((r) => r.kind === kind);
       const n = (o: MultiRow["outcome"]) =>
@@ -313,4 +345,50 @@ if (selected.includes("multi")) {
   console.log(
     `\n| | ${kinds.join(" | ")} |\n| --- | --- | --- | --- | --- |\n${table.join("\n")}`,
   );
+}
+
+let baseline: Record<string, Record<string, Score>> = {};
+try {
+  baseline = JSON.parse(await readFile(BASELINE, "utf8"));
+} catch {
+  // No baseline yet: every set fails below, or --update writes one.
+}
+
+if (process.argv.includes("--update")) {
+  // With --set, only the selected sets change.
+  baseline = { ...baseline, ...scores };
+  await writeFile(BASELINE, JSON.stringify(baseline, null, 2) + "\n");
+  console.log(`\nwrote ${BASELINE}`);
+}
+
+console.log("\n## baseline\n");
+let failed = false;
+for (const [set, configs] of Object.entries(scores)) {
+  for (const [config, score] of Object.entries(configs)) {
+    const floor = baseline[set]?.[config];
+    const worse = !floor
+      ? ["missing"]
+      : [
+          score.right < floor.right && `right ${score.right} < ${floor.right}`,
+          score.wrong > floor.wrong && `wrong ${score.wrong} > ${floor.wrong}`,
+          score.outOfScope > floor.outOfScope &&
+            `out of scope ${score.outOfScope} > ${floor.outOfScope}`,
+        ].filter((w) => w !== false);
+    if (worse.length) failed = true;
+    console.log(
+      `${worse.length ? "FAIL" : "ok  "} ${`${set}, ${config}`.padEnd(37)} ` +
+        `right ${score.right}, wrong ${score.wrong}, out of scope ${score.outOfScope}` +
+        (worse.length ? `  (${worse.join("; ")})` : ""),
+    );
+  }
+}
+
+if (failed) {
+  console.error(
+    `\nA score is worse than ${BASELINE}. Fix the regression, or run`,
+  );
+  console.error(
+    "`bun run eval --update` if the change is an intended trade-off.",
+  );
+  process.exit(1);
 }

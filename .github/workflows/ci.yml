@@ -66,6 +66,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test
       - run: bun check
+      # Exits 1 when a score is worse than eval-baseline.json.
       - name: Tool-calling eval
         run: bun run eval
 
