@@ -1,7 +1,7 @@
 /**
  * Index and generation benchmark.
  *
- *   bun run bench [CORPUS_DIR] [MAX_FILES] [SHARDS]
+ *   bun run bench [--backend fm-index] [CORPUS_DIR] [MAX_FILES] [SHARDS]
  *
  * Indexes every .md/.txt file under CORPUS_DIR (default: examples/corpus),
  * saves the index to a temp file and loads it back, memory-mapped too where
@@ -14,6 +14,9 @@
  * marks. Built, loaded and mapped stores print the same output digests.
  * Sharded ones match too unless a pattern occurs more than 400 times, where
  * each shard samples its own share (see `src/sharded.ts`).
+ *
+ * `--backend fm-index` builds every variant as an FM-index instead of a
+ * suffix array; output digests match the suffix array's.
  *
  * For heap use, see `bench/memory.ts`.
  */
@@ -29,9 +32,15 @@ import {
   tokenize,
 } from "../mod.ts";
 
-const root = process.argv[2] ?? "examples/corpus";
-const maxFiles = Number(process.argv[3] ?? Infinity);
-const shardCount = Number(process.argv[4] ?? 4);
+const args = process.argv.slice(2);
+const backendAt = args.indexOf("--backend");
+const backend =
+  backendAt >= 0
+    ? (args.splice(backendAt, 2)[1] as "suffix-array" | "fm-index")
+    : "suffix-array";
+const root = args[0] ?? "examples/corpus";
+const maxFiles = Number(args[1] ?? Infinity);
+const shardCount = Number(args[2] ?? 4);
 
 async function walk(dir: string, out: string[]): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -61,10 +70,12 @@ const megabytes = (bytes: number) =>
     ? `${(bytes / 1e3).toFixed(0)} KB`
     : `${(bytes / 1e6).toFixed(1)} MB`;
 
-const [built, buildTime] = await time(() => new Store("corpus", docs));
+const [built, buildTime] = await time(() =>
+  Store.build("corpus", docs, { backend }),
+);
 console.log(
   `${docs.length} docs, ${built.tokenCount.toLocaleString()} tokens, ` +
-    `index built in ${buildTime}`,
+    `${backend} built in ${buildTime}`,
 );
 
 const dir = await mkdtemp(join(tmpdir(), "syzygy-bench-"));
@@ -91,7 +102,8 @@ try {
   // A little slack, since documents are not split across shards.
   const shardTokens = Math.ceil((positions / shardCount) * 1.01) + 1;
   const [shards, shardTime] = await time(
-    () => new ShardedStore(buildShards("corpus", docs, shardTokens)),
+    () =>
+      new ShardedStore(buildShards("corpus", docs, shardTokens, { backend })),
   );
   const shardDir = join(dir, "shards");
   await mkdir(shardDir);

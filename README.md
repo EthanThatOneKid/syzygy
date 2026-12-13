@@ -11,7 +11,8 @@ The name is a real word: see [The name](#the-name).
 > Status: experimental, v0.3 (Bun; v0.1 was Deno). The engine, CLI, HTTP
 > API, lanes and [AI SDK integration](integrations/ai-sdk) work. CI runs the
 > tests and a scored [evaluation](#evaluation) on every push and pull request.
-> Large corpora can be sharded and memory-mapped (Linux and macOS). Planned work, in
+> Large corpora can be sharded, memory-mapped (Linux and macOS) and indexed
+> as a compact FM-index. Planned work, in
 > priority order, is in [#36](https://github.com/EthanThatOneKid/syzygy/issues/36). See
 > [Strengths and limitations](#strengths-and-limitations).
 
@@ -82,8 +83,18 @@ bun run start --index notes/ --mmap --prompt "The lighthouse keeper writes"
 ```
 
 Shards are searched as one store, with the same citations. `--mmap` skips the
-checksum unless you add `--verify`. See [DESIGN.md](DESIGN.md#large-corpora)
-for the trade-offs.
+checksum unless you add `--verify`.
+
+`--backend fm-index` (experimental) builds a compressed index instead of a
+suffix array. The
+file is about a third the size and output is identical, but generation is
+about 2 to 3 times slower (see [FM-index](#fm-index)):
+
+```sh
+bun run start --corpus ~/notes --save-index notes.syz --backend fm-index
+```
+
+See [DESIGN.md](DESIGN.md#large-corpora) for the trade-offs.
 
 The other lanes:
 
@@ -140,7 +151,8 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 ```
 
 - **The corpus is the model.** Each store is one suffix array over the token
-  ids of its documents. Any context, however long, is a contiguous range in
+  ids of its documents (or an FM-index built from it, which finds the same
+  ranges). Any context, however long, is a contiguous range in
   that array, found by binary search. This is the infinity-gram idea: find
   the longest suffix of the context that occurs in the corpus. Each step
   takes candidates from that match and from up to 4 shorter ones, never
@@ -545,6 +557,35 @@ searches over the suffix array. Before v0.2.1, each lookup copied every
 occurrence of a pattern. On the 14M-token corpus, that held greedy decoding
 to about 5.8k tokens/s and sampling to about 11.4k.
 
+### FM-index
+
+Experimental and opt-in; the suffix array stays the default because it is
+faster. `--backend fm-index` (library: `Store.build(name, docs, { backend:
+"fm-index" })`, or as the last argument of `buildShards`) trades speed for
+size. Measured on the same synthetic corpora, Intel Core Ultra 7 256V, Bun
+1.4.5. File sizes are from `--save-index`. Load, private memory (`RssAnon`)
+and greedy rates are medians of three `bench/memory.ts` runs under WSL 2:
+
+| Tokens    | Backend      | Index file | Load, copy | Private after load, copy | Greedy, copy | Greedy, mmap |
+| --------- | ------------ | ---------: | ---------: | -----------------------: | -----------: | -----------: |
+| 1,000,279 | suffix array |    26.7 MB |      0.06s |                    44 MB |  ~102k tok/s |   ~85k tok/s |
+| 1,000,279 | FM-index     |     9.5 MB |      0.04s |                    28 MB |   ~47k tok/s |   ~40k tok/s |
+| 5,000,506 | suffix array |   132.6 MB |      0.29s |                   179 MB |   ~82k tok/s |   ~60k tok/s |
+| 5,000,506 | FM-index     |    46.3 MB |      0.14s |                    94 MB |   ~27k tok/s |   ~22k tok/s |
+
+The index itself shrinks from 20 bytes per token to about 2.8; the rest of
+the file is the documents' text, which both keep. Builds take about as long
+(5M tokens, Windows, medians of three: 4.67s suffix array, 3.86s FM-index;
+1M: 0.52s and 0.66s). `bun run bench` gives the same output digests for both
+backends, built, loaded and in 4 shards, on 1M and 5M tokens. The 20M-token
+FM-index run was stopped when the machine ran low on memory, so it is not
+measured.
+
+Where it loses: generation is 2 to 3 times slower (worse on the larger
+corpus), mapped or not, and four FM-index shards are slower again. Where it
+wins: a third of the file size and about half the private memory after a
+copied load.
+
 ## Strengths and limitations
 
 ### Strengths
@@ -588,12 +629,13 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   `_`, with an optional contraction ("don't").
   Accented letters and non-Latin scripts are split into single characters
   ("café" is `caf` + `é`), so matching in other languages is poor.
-- **Big indexes, no compression.** An index takes about 25 bytes per token
-  on disk. Memory-mapped shards keep it out of the heap: on 20M tokens, a
-  mapped load took 0.04s and 27 MB of private memory, against 1.94s and
-  689 MB copied. The index must still fit on disk, mapping needs Linux or
-  macOS, and a lookup gets slower with each shard. An FM-index would shrink
-  it ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
+- **Big indexes, or slower small ones.** A suffix-array index takes about
+  25 bytes per token on disk. The FM-index takes about 9 (most of it the
+  text), but generates 2 to 3 times slower. Memory-mapped shards keep either
+  out of the heap: on 20M tokens, a mapped suffix-array load took 0.04s and
+  27 MB of private memory, against 1.94s and 689 MB copied. Building still
+  needs the full suffix array in memory, mapping needs Linux or macOS, and a
+  lookup gets slower with each shard.
 - **The code lane is not a sandbox by default.** It isolates the process
   only, unless you pass an OS-sandbox runner (Linux, macOS). Windows has none.
   See [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).

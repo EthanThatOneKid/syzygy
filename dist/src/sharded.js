@@ -26,9 +26,10 @@ export const MAX_SHARD_TOKENS = 2 ** 31 - 1;
 /**
  * Split `documents` into shards of at most `shardTokens` positions each
  * (tokens plus one separator per document). Documents are never split, so a
- * document longer than `shardTokens` gets a shard of its own.
+ * document longer than `shardTokens` gets a shard of its own. `options`
+ * picks the backend, as for `Store.build`.
  */
-export function buildShards(name, documents, shardTokens) {
+export function buildShards(name, documents, shardTokens, options = {}) {
     if (!(shardTokens >= 1 && shardTokens <= MAX_SHARD_TOKENS)) {
         throw new Error(`shard size must be between 1 and ${MAX_SHARD_TOKENS} tokens, got ${shardTokens}`);
     }
@@ -52,7 +53,7 @@ export function buildShards(name, documents, shardTokens) {
     }
     let vocab = [""];
     return groups.map(({ first, docs }, shard) => {
-        const index = buildIndex(docs, vocab);
+        const index = buildIndex(docs, vocab, options);
         vocab = index.vocab;
         return new Store(name, docs, index, {
             shard,
@@ -256,12 +257,27 @@ export class ShardedStore {
      * suffix order. Every hit starts with the same `skip` tokens.
      */
     #merge(lists, skip) {
+        // Each hit's ids after the pattern, read as far as a comparison needs.
+        const read = new Map();
+        const idAt = (hit, o) => {
+            let entry = read.get(hit);
+            if (!entry) {
+                const rest = this.shards[hit.shard].idsFrom(hit.position + skip);
+                entry = { ids: [], rest };
+                read.set(hit, entry);
+            }
+            while (entry.ids.length <= o) {
+                const next = entry.rest.next();
+                if (next.done)
+                    return 0;
+                entry.ids.push(next.value);
+            }
+            return entry.ids[o];
+        };
         const compare = (a, b) => {
-            const x = this.shards[a.shard];
-            const y = this.shards[b.shard];
-            for (let o = skip;; o++) {
-                const i = x.idAt(a.position + o);
-                const j = y.idAt(b.position + o);
+            for (let o = 0;; o++) {
+                const i = idAt(a, o);
+                const j = idAt(b, o);
                 if (i === 0 || j === 0) {
                     // A separator sorts before any token, and before a later one.
                     if (i !== 0)

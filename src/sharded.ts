@@ -30,6 +30,7 @@ import {
   type SourceDocument,
   type SpanSearch,
   Store,
+  type StoreOptions,
 } from "./store.ts";
 import { tokenize } from "./tokenizer.ts";
 
@@ -39,12 +40,14 @@ export const MAX_SHARD_TOKENS = 2 ** 31 - 1;
 /**
  * Split `documents` into shards of at most `shardTokens` positions each
  * (tokens plus one separator per document). Documents are never split, so a
- * document longer than `shardTokens` gets a shard of its own.
+ * document longer than `shardTokens` gets a shard of its own. `options`
+ * picks the backend, as for `Store.build`.
  */
 export function buildShards(
   name: string,
   documents: SourceDocument[],
   shardTokens: number,
+  options: StoreOptions = {},
 ): Store[] {
   if (!(shardTokens >= 1 && shardTokens <= MAX_SHARD_TOKENS)) {
     throw new Error(
@@ -72,7 +75,7 @@ export function buildShards(
 
   let vocab: readonly string[] = [""];
   return groups.map(({ first, docs }, shard) => {
-    const index = buildIndex(docs, vocab);
+    const index = buildIndex(docs, vocab, options);
     vocab = index.vocab;
     return new Store(name, docs, index, {
       shard,
@@ -309,12 +312,26 @@ export class ShardedStore implements SpanSearch {
    * suffix order. Every hit starts with the same `skip` tokens.
    */
   #merge(lists: Hit[][], skip: number): Hit[] {
+    // Each hit's ids after the pattern, read as far as a comparison needs.
+    const read = new Map<Hit, { ids: number[]; rest: Iterator<number> }>();
+    const idAt = (hit: Hit, o: number): number => {
+      let entry = read.get(hit);
+      if (!entry) {
+        const rest = this.shards[hit.shard].idsFrom(hit.position + skip);
+        entry = { ids: [], rest };
+        read.set(hit, entry);
+      }
+      while (entry.ids.length <= o) {
+        const next = entry.rest.next();
+        if (next.done) return 0;
+        entry.ids.push(next.value);
+      }
+      return entry.ids[o];
+    };
     const compare = (a: Hit, b: Hit): number => {
-      const x = this.shards[a.shard];
-      const y = this.shards[b.shard];
-      for (let o = skip; ; o++) {
-        const i = x.idAt(a.position + o);
-        const j = y.idAt(b.position + o);
+      for (let o = 0; ; o++) {
+        const i = idAt(a, o);
+        const j = idAt(b, o);
         if (i === 0 || j === 0) {
           // A separator sorts before any token, and before a later one.
           if (i !== 0) return 1;

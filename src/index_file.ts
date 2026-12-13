@@ -24,17 +24,31 @@
  *
  * Version 2 changed the suffix order (separators sort by position) and added
  * SHRD.
+ *
+ * Version 3 is a store with the FM-index backend: FMIX (sizes and sample
+ * rates, JSON), FMCT (symbol counts), FMWM (wavelet matrix), FMSB (sampled
+ * rows), FMSA (sampled positions) and FMTS (sampled token offsets) instead
+ * of IDS, SUFA, STRT, ENDS and DOCS. A suffix-array store is still written
+ * as version 2, byte for byte as before, so older readers keep reading it,
+ * and they reject an FM-index file by its version instead of calling it
+ * corrupt.
  */
 
+import type { FMIndexData } from "./fm_index.ts";
+
 /** Bump on any change an older reader cannot read. */
-export const INDEX_FORMAT_VERSION = 2;
+export const INDEX_FORMAT_VERSION = 3;
+
+/** Versions this reader reads: 2 for suffix arrays, 3 for FM-indexes. */
+const SUFFIX_ARRAY_VERSION = 2;
 
 const MAGIC = "SYZYGYIX";
 const HEADER_BYTES = 32;
 const ENTRY_BYTES = 24;
 
-/** Everything a store needs to answer queries, as flat arrays. */
-export interface StoreIndex {
+/** Everything a suffix-array store needs to answer queries, as flat arrays. */
+export interface SuffixArrayIndex {
+  backend?: "suffix-array";
   /** Token value of each id; entry 0 is the document separator. */
   vocab: string[];
   /** Token ids of every document, each followed by separator id 0. */
@@ -50,6 +64,19 @@ export interface StoreIndex {
   /** Global index of each document's first token. */
   docOffsets: Int32Array;
 }
+
+/** Everything an FM-index store needs; see `src/fm_index.ts`. */
+export interface FMStoreIndex {
+  backend: "fm-index";
+  /** Token value of each id; entry 0 is the document separator. */
+  vocab: string[];
+  /** Global index of each document's first token. */
+  docOffsets: Int32Array;
+  fm: FMIndexData;
+}
+
+/** A saved store's index, for either backend. */
+export type StoreIndex = SuffixArrayIndex | FMStoreIndex;
 
 /** Where a shard sits in its corpus. */
 export interface ShardInfo {
@@ -82,6 +109,14 @@ export interface DecodeOptions {
    */
   lazyText?: boolean;
 }
+
+const FM_ARRAYS = [
+  ["FMCT", "counts", Int32Array],
+  ["FMWM", "matrix", Uint32Array],
+  ["FMSB", "sampled", Uint32Array],
+  ["FMSA", "samples", Int32Array],
+  ["FMTS", "textSamples", Int32Array],
+] as const;
 
 const ARRAY_SECTIONS = [
   ["IDS ", "ids"],
@@ -135,11 +170,10 @@ export function encodeIndex(
           ],
         ]
       : []),
-    ...ARRAY_SECTIONS.map(([tag, key]): [string, Uint8Array] => [
-      tag,
-      bytesOf(file.index[key]),
-    ]),
+    ...indexSections(file.index),
   ];
+  const version =
+    "fm" in file.index ? INDEX_FORMAT_VERSION : SUFFIX_ARRAY_VERSION;
 
   let offset = align(HEADER_BYTES + ENTRY_BYTES * sections.length);
   const placed = sections.map(([tag, bytes]) => {
@@ -150,7 +184,7 @@ export function encodeIndex(
   const out = new Uint8Array(offset);
   const view = new DataView(out.buffer);
   for (let i = 0; i < MAGIC.length; i++) out[i] = MAGIC.charCodeAt(i);
-  view.setUint32(8, INDEX_FORMAT_VERSION, true);
+  view.setUint32(8, version, true);
   view.setUint32(12, tokenizerVersion, true);
   view.setUint32(16, sections.length, true);
   view.setBigUint64(24, BigInt(out.length), true);
@@ -189,9 +223,9 @@ export function decodeIndex(
   if (magic !== MAGIC) throw new Error("not a syzygy index: bad magic bytes");
 
   const format = view.getUint32(8, true);
-  if (format !== INDEX_FORMAT_VERSION) {
+  if (format !== INDEX_FORMAT_VERSION && format !== SUFFIX_ARRAY_VERSION) {
     throw new Error(
-      `index format version ${format} is not supported (this syzygy reads version ${INDEX_FORMAT_VERSION}); rebuild the index`,
+      `index format version ${format} is not supported (this syzygy reads versions ${SUFFIX_ARRAY_VERSION} and ${INDEX_FORMAT_VERSION}); rebuild the index`,
     );
   }
   const tokenizer = view.getUint32(12, true);
@@ -230,12 +264,16 @@ export function decodeIndex(
     if (!found) throw new Error(`index is corrupt: missing section ${tag}`);
     return found;
   };
-  const int32 = (tag: string): Int32Array => {
+  const words = <T>(
+    tag: string,
+    Type: new (buffer: ArrayBufferLike, offset: number, length: number) => T,
+  ): T => {
     const s = section(tag);
     if (s.length % 4 !== 0)
       throw new Error(`index is corrupt: section ${tag} has a partial value`);
-    return new Int32Array(s.buffer, s.byteOffset, s.length / 4);
+    return new Type(s.buffer, s.byteOffset, s.length / 4);
   };
+  const int32 = (tag: string): Int32Array => words(tag, Int32Array);
 
   const decoder = new TextDecoder();
   const meta = JSON.parse(decoder.decode(section("META"))) as {
@@ -281,12 +319,33 @@ export function decodeIndex(
     ? (JSON.parse(decoder.decode(section("SHRD"))) as ShardInfo)
     : undefined;
 
+  if (format === INDEX_FORMAT_VERSION) {
+    const fm = {
+      ...JSON.parse(decoder.decode(section("FMIX"))),
+      ...Object.fromEntries(
+        FM_ARRAYS.map(([tag, key, Type]) => [
+          key,
+          words<Int32Array | Uint32Array>(tag, Type),
+        ]),
+      ),
+    } as FMIndexData;
+    const docOffsets = int32("DOFF");
+    if (docOffsets.length !== documents.length) {
+      throw new Error("index is corrupt: section lengths disagree");
+    }
+    return {
+      name: meta.name,
+      documents,
+      index: { backend: "fm-index", vocab, docOffsets, fm },
+      shard,
+    };
+  }
   const index = {
     vocab,
     ...Object.fromEntries(
       ARRAY_SECTIONS.map(([tag, key]) => [key, int32(tag)]),
     ),
-  } as StoreIndex;
+  } as SuffixArrayIndex;
   const n = index.ids.length;
   if (
     index.docOffsets.length !== documents.length ||
@@ -297,6 +356,30 @@ export function decodeIndex(
     throw new Error("index is corrupt: section lengths disagree");
   }
   return { name: meta.name, documents, index, shard };
+}
+
+/** The tagged sections that hold a store's index arrays. */
+function indexSections(index: StoreIndex): [string, Uint8Array][] {
+  if (!("fm" in index)) {
+    return ARRAY_SECTIONS.map(([tag, key]) => [tag, bytesOf(index[key])]);
+  }
+  const { fm } = index;
+  const sizes = {
+    length: fm.length,
+    sigma: fm.sigma,
+    levels: fm.levels,
+    sampleRate: fm.sampleRate,
+    textSampleRate: fm.textSampleRate,
+    zeros: fm.zeros,
+  };
+  return [
+    ["FMIX", new TextEncoder().encode(JSON.stringify(sizes))],
+    ...FM_ARRAYS.map(([tag, key]): [string, Uint8Array] => [
+      tag,
+      bytesOf(fm[key]),
+    ]),
+    ["DOFF", bytesOf(index.docOffsets)],
+  ];
 }
 
 /** How many decoded documents a lazily decoded index keeps. */
@@ -339,7 +422,7 @@ function align(offset: number): number {
   return Math.ceil(offset / 8) * 8;
 }
 
-function bytesOf(array: Int32Array | Float64Array): Uint8Array {
+function bytesOf(array: Int32Array | Uint32Array | Float64Array): Uint8Array {
   return new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
 }
 

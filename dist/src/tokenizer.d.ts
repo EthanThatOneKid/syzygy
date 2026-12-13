@@ -23,6 +23,13 @@ export interface Token {
  */
 export declare const TOKENIZER_VERSION = 1;
 export declare function tokenize(text: string): Token[];
+/**
+ * A fresh global copy of the token pattern. Set `lastIndex` to a token's
+ * start and `exec` reads the same tokens `tokenize` finds from there on:
+ * the pattern has no lookbehind, so where a scan starts does not change
+ * what matches at a token's start.
+ */
+export declare function tokenPattern(): RegExp;
 export declare function tokenValues(text: string): string[];
 /** Join token texts back into readable prose. */
 export declare function detokenize(texts: string[]): string;
