@@ -137,7 +137,9 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
   stitches spans together. Novelty comes from the stitching; fluency comes
   from real text.
 - **Heads, not logits.** Five heads score each span:
-  - continuity rewards longer matches;
+  - continuity rewards the step's longest match: 1 there, 0.2 less per
+    backoff level, so greedy decoding keeps the longest match unless
+    another head outweighs it;
   - frequency rewards spans the corpus uses often;
   - relevance rewards overlap with the prompt's content words;
   - copy rewards spans from caller-supplied context;
@@ -271,7 +273,10 @@ Options include:
 - `seed` for reproducible sampling.
 - `minMatch`/`maxMatch` for the backoff window (`maxMatch` defaults to 24).
 - `spanTokens`, the longest span in tokens (default 12).
-- `weights` for the heads, and `contextDocuments`.
+- `weights` for the heads. Defaults: continuity 4, frequency 0.7, relevance
+  1.2, copy 1, anti-loop 2.5. Lower continuity to stitch from shorter
+  matches more often.
+- `contextDocuments`.
 
 Save a store and load it later instead of rebuilding it:
 
@@ -492,7 +497,9 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   call; see [Vercel AI SDK](#vercel-ai-sdk).
 - **Fluency is borrowed.** Output is stitched from real spans, so it reads
   well within a span but can jump between topics at the seams. Stitching is
-  greedy, one span at a time ([#31](https://github.com/EthanThatOneKid/syzygy/issues/31)).
+  greedy, one span at a time ([#31](https://github.com/EthanThatOneKid/syzygy/issues/31)),
+  and prefers the longest match ([#42](https://github.com/EthanThatOneKid/syzygy/issues/42)),
+  so it tends to recite a passage until the passage ends or would repeat.
 - **Copied verbatim.** Only index text you have the right to use, and mind
   the license of any corpus you ship. Provenance makes attribution possible;
   it does not grant rights.
@@ -567,7 +574,8 @@ Syzygy combines old ideas. In rough historical order:
   [back-off](https://doi.org/10.1109/TASSP.1987.1165125) (1987) falls back to
   a shorter context when a longer one is unseen. Syzygy also uses shorter
   contexts, but it pools candidates from the longest match and up to 4
-  shorter ones, not only when the longer one fails.
+  shorter ones, not only when the longer one fails, and scores the shorter
+  ones lower.
 - **Suffix arrays.** Udi Manber and Gene Myers'
   [suffix arrays](https://doi.org/10.1137/0222058) (1990; journal version 1993) find every occurrence of a pattern by binary search. They are
   syzygy's index.
@@ -628,7 +636,7 @@ pull request.
 | `refusal`      | uncovered prompts refuse, covered ones don't                 |      7/7 |
 | `math`         | exact answers, and rejection of anything not arithmetic      |    13/13 |
 | `synthesis`    | examples give the expected program, right on held-out inputs |    13/14 |
-| `agreement`    | how much of the source text greedy decoding reproduces       |   0.7276 |
+| `agreement`    | how much of the source text greedy decoding reproduces       |    0.831 |
 
 **Agreement** is the quality score for continuations. Each prompt is the first
 5 tokens of a sentence in `tides.md` or `garden.md`; the reference is the 20
@@ -643,6 +651,13 @@ twice with different continuations, so 1.0 is out of reach. The corpus is 807
 tokens, so one case moves the score by about 0.03. Use it to compare stitching
 strategies on the same corpus (for example greedy against beam search, #31),
 not as an absolute measure of quality.
+
+`bun run eval/books.ts` runs the same agreement check on eight Project
+Gutenberg novels (about 1.1M tokens, downloaded to `.cache/books` on first
+run), plus a held-out split and long-generation repetition. It is not gated.
+Preferring the longest match (#42) raised in-corpus agreement there from
+0.519 to 0.952 over 2,000 cases, with held-out refusal, repetition and
+throughput unchanged.
 
 The failing synthesis case is real: `[1,2] -> 7; [3] -> 7` was meant as
 `2 * sum(e) + 1`, but synthesis returns `-1 * sum(e) + 10`, which also fits.

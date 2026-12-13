@@ -246,15 +246,25 @@ Merging backoff levels is what gives the heads a real choice: the longest match
 is the most faithful continuation, shorter matches provide the stitches. Score:
 
 ```
-2.2·continuity + 0.7·frequency + 1.2·relevance + 1.0·copy − 2.5·antiLoop
+4·continuity + 0.7·frequency + 1.2·relevance + 1.0·copy − 2.5·antiLoop
 ```
 
-where continuity is match length over `maxMatch`, frequency is log occurrence
+where continuity is 1 at the step's longest match (across all stores) and 0.2
+less per backoff level below it, frequency is log occurrence
 count normalized within the step, relevance is prompt-keyword overlap over
 √span-length, copy is 1 for context-store spans, and anti-loop is the fraction
 of the span's token trigrams already emitted (1 for an exact repeat). Greedy by
 default; `temperature > 0` samples from a softmax over the top candidates with a
 seeded PRNG.
+
+Continuity used to be match length over `maxMatch` (24) at weight 2.2. A
+5-token prompt then gave the longest match at most 0.46 over a backoff span,
+and frequency and relevance often outweighed it. Scoring continuity against the
+step's own longest match raised agreement from 0.7276 to 0.831 on the core eval
+and from 0.519 to 0.952 on 1.1M tokens of novels (`eval/books.ts`). A hard
+filter to the longest level scored the same on both, but this keeps backoff: a
+span one level down still wins when the longest match would repeat emitted text
+(anti-loop 2.5 against 0.8 of continuity) (#42).
 
 Known weakness: greedy longest-match decoding will happily recite a document
 verbatim for as long as the context keeps matching. That is faithful, and

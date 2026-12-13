@@ -5,7 +5,11 @@ import { type SourceDocument, type SpanSearch, type SpanSource } from "./store.t
  * not a hidden logit.
  */
 export interface HeadScores {
-    /** Longer matched context is a stronger continuation signal. */
+    /**
+     * 1 for a span from the step's longest context match, minus 0.2 for each
+     * backoff level below it. Longer matched context is a stronger
+     * continuation signal.
+     */
     continuity: number;
     /** How often this span followed a matching context in the corpus. */
     frequency: number;
