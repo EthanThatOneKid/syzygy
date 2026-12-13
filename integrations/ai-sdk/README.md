@@ -22,7 +22,8 @@ deno add npm:ai npm:zod # plus the deno.json imports in Library use
 
 `zod` is a peer dependency of `ai`; Bun installs it for you. The integration
 runs on Node 24, Bun and Deno 2, on Windows, macOS and Linux, except
-`syzygyTools` with `code: true`, which needs Bun. See
+`syzygyTools` with `code: true`, which needs Bun. `createSyzygy` with
+`generateText` also runs in browsers and Cloudflare Workers, bundled. See
 [Library use](../../README.md#library-use) for pinning a version, the Deno
 import map, and the [Runtimes](../../README.md#runtimes) table.
 

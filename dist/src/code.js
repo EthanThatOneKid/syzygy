@@ -1,6 +1,4 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { nodeFsPromises, nodeOs, nodePath } from "./builtins.js";
 import { keywords } from "./tokenizer.js";
 const FENCED = /```(\w*)\n([\s\S]*?)```/g;
 const FUNCTION_DECL = /(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/g;
@@ -94,6 +92,9 @@ export const bunSubprocessRunner = (candidate, tests) => runHarness(candidate, t
  */
 export async function runHarness(candidate, tests, command) {
     requireBun("The code lane");
+    const { mkdtemp, realpath, rm, writeFile } = nodeFsPromises("The code lane");
+    const { tmpdir } = nodeOs("The code lane");
+    const { join } = nodePath("The code lane");
     let dir;
     try {
         dir = await realpath(await mkdtemp(join(tmpdir(), "syzygy-sandbox-")));

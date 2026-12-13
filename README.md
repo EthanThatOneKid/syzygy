@@ -224,23 +224,29 @@ For `syzygy/ai-sdk`, also run `deno add npm:ai npm:zod`. `Store` files need
 ### Runtimes
 
 CI installs each commit from GitHub into a fresh project on every cell
-below, runs `generateText` through `syzygy/ai-sdk`, and type-checks a
-TypeScript consumer.
+below and runs `generateText` through `syzygy/ai-sdk`. On Node, Bun and Deno
+it also type-checks a TypeScript consumer. In browsers and Workers it bundles
+both subpaths and checks that `Engine.generate` and `generateText` with
+`createSyzygy` return text that quotes the corpus at the cited offsets.
 
-| Runtime                | Windows | macOS | Linux |
-| ---------------------- | ------- | ----- | ----- |
-| Node 24 (npm, pnpm 12) | yes     | yes   | yes   |
-| Bun 1.4.5              | yes     | yes   | yes   |
-| Deno 2                 | yes     | yes   | yes   |
+| Runtime                                                    | Windows  | macOS    | Linux                     |
+| ---------------------------------------------------------- | -------- | -------- | ------------------------- |
+| Node 24 (npm, pnpm 12)                                     | yes      | yes      | yes                       |
+| Bun 1.4.5                                                  | yes      | yes      | yes                       |
+| Deno 2                                                     | yes      | yes      | yes                       |
+| Browser (esbuild bundle, Playwright)                       | Chromium | Chromium | Chromium, Firefox, WebKit |
+| Cloudflare Workers (`wrangler dev`, without nodejs_compat) |          |          | yes                       |
 
-A few features need Bun. On Node and Deno they throw an error that says so:
+Some features need more than the core. Where they are missing, they throw an
+error that names what is missing, such as `Store.save needs node:fs/promises`
+or `needs Bun`. Importing syzygy needs neither.
 
-| Every runtime                                                                                                                 | Bun only                                                                                                                    |
-| ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `Engine`, `Store` (save and load), `ShardedStore`, math, synthesis, `createHandler` (any fetch-style server), `syzygy/ai-sdk` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
+| Every runtime, browsers and Workers included                                                                                                                  | Node, Bun and Deno                                                                           | Bun only                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `Engine`, `Store` and `ShardedStore` in memory (`toBytes`, `fromBytes`, `buildShards`), math, synthesis, `createHandler`, `createSyzygy` from `syzygy/ai-sdk` | Files: `save`, `load` and `indexFilesIn`. The rest of `syzygy/ai-sdk`, such as `syzygyTools` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
 
-`mmap` loading also does not work on Windows, even under Bun. Browsers and
-Cloudflare Workers are not supported: the core imports `node:fs`.
+`mmap` loading also does not work on Windows, even under Bun. To ship an index
+to a browser or Worker, fetch the bytes and pass them to `Store.fromBytes`.
 
 ```ts
 import { Engine } from "syzygy";

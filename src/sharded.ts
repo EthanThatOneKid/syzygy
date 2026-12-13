@@ -18,8 +18,7 @@
  * of the same occurrences, so candidates and their counts can differ. At or
  * under `maxOccurrences` every occurrence is read and results are identical.
  */
-import { readdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { nodeFsPromises, nodePath } from "./builtins.ts";
 import type { IndexFile } from "./index_file.ts";
 import {
   buildIndex,
@@ -192,6 +191,8 @@ export class ShardedStore implements SpanSearch {
    * so on. Returns the paths written.
    */
   async save(dir: string): Promise<string[]> {
+    const { writeFile } = nodeFsPromises("ShardedStore.save");
+    const { join } = nodePath("ShardedStore.save");
     const paths: string[] = [];
     for (const [i, shard] of this.shards.entries()) {
       const path = join(dir, `shard-${String(i).padStart(5, "0")}.syz`);
@@ -387,6 +388,8 @@ export function allocate(sizes: number[], take: number): number[] {
 
 /** Index files under `dir` (`*.syz`), sorted by name. */
 export async function indexFilesIn(dir: string): Promise<string[]> {
+  const { readdir } = nodeFsPromises("indexFilesIn");
+  const { join } = nodePath("indexFilesIn");
   const entries = await readdir(dir, { withFileTypes: true });
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(".syz"))

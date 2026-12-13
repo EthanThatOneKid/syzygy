@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { nodeFsPromises } from "./builtins.ts";
 import {
   decodeIndex,
   encodeIndex,
@@ -182,7 +182,7 @@ export class Store implements SpanSearch {
 
   /** Write the index to `path`, to `Store.load` later. */
   async save(path: string): Promise<void> {
-    await writeFile(path, this.toBytes());
+    await nodeFsPromises("Store.save").writeFile(path, this.toBytes());
   }
 
   /** Load an index written by `save`; see `LoadOptions`. */
@@ -414,6 +414,7 @@ export async function readIndex(
   options: LoadOptions = {},
 ): Promise<IndexFile> {
   if (!options.mmap) {
+    const { readFile } = nodeFsPromises("Loading an index file");
     return decodeIndex(await readFile(path), TOKENIZER_VERSION, {
       verify: options.verify ?? true,
     });

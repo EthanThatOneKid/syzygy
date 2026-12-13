@@ -1,6 +1,4 @@
-import { lstatSync, mkdtempSync, readlinkSync, realpathSync, rmSync, } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { nodeFs, nodeOs, nodePath } from "./builtins.js";
 import { bunSubprocessRunner, requireBun, runHarness, } from "./code.js";
 /**
  * Pick the strongest code runner this machine supports, and say which.
@@ -48,6 +46,9 @@ function probeSandbox() {
 }
 function detect() {
     if (process.platform === "linux") {
+        const { mkdtempSync, realpathSync, rmSync } = nodeFs("selectCodeRunner");
+        const { tmpdir } = nodeOs("selectCodeRunner");
+        const { join } = nodePath("selectCodeRunner");
         const bwrap = Bun.which("bwrap");
         if (!bwrap)
             return { kind: "none", reason: "bwrap (bubblewrap) is not on PATH." };
@@ -122,6 +123,7 @@ function bubblewrapArgs(bwrap, { dir }, bunArgs) {
         "/usr",
         "/usr",
     ];
+    const { lstatSync, readlinkSync } = nodeFs("bubblewrapRunner");
     // Merged-/usr distros make these symlinks into /usr; recreate them as such.
     for (const path of ["/bin", "/sbin", "/lib", "/lib64", "/lib32"]) {
         let stat;
@@ -167,7 +169,7 @@ export function sandboxExecRunner(sandboxExec = "/usr/bin/sandbox-exec") {
 }
 /** The Bun binary with symlinks resolved, so it can be mounted alone. */
 function bunPath() {
-    return realpathSync(process.execPath);
+    return nodeFs("bubblewrapRunner").realpathSync(process.execPath);
 }
 const SANDBOX_EXEC_PROFILE = `(version 1)
 (allow default)

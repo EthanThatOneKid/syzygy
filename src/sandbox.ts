@@ -1,12 +1,4 @@
-import {
-  lstatSync,
-  mkdtempSync,
-  readlinkSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { nodeFs, nodeOs, nodePath } from "./builtins.ts";
 import {
   bunSubprocessRunner,
   type CodeRunner,
@@ -110,6 +102,9 @@ function probeSandbox(): Probe {
 
 function detect(): Probe {
   if (process.platform === "linux") {
+    const { mkdtempSync, realpathSync, rmSync } = nodeFs("selectCodeRunner");
+    const { tmpdir } = nodeOs("selectCodeRunner");
+    const { join } = nodePath("selectCodeRunner");
     const bwrap = Bun.which("bwrap");
     if (!bwrap)
       return { kind: "none", reason: "bwrap (bubblewrap) is not on PATH." };
@@ -199,6 +194,7 @@ function bubblewrapArgs(
     "/usr",
     "/usr",
   ];
+  const { lstatSync, readlinkSync } = nodeFs("bubblewrapRunner");
   // Merged-/usr distros make these symlinks into /usr; recreate them as such.
   for (const path of ["/bin", "/sbin", "/lib", "/lib64", "/lib32"]) {
     let stat;
@@ -254,7 +250,7 @@ export function sandboxExecRunner(
 
 /** The Bun binary with symlinks resolved, so it can be mounted alone. */
 function bunPath(): string {
-  return realpathSync(process.execPath);
+  return nodeFs("bubblewrapRunner").realpathSync(process.execPath);
 }
 
 const SANDBOX_EXEC_PROFILE = `(version 1)
