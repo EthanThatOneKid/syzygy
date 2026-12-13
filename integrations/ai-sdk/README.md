@@ -395,10 +395,13 @@ const { text } = await generateText({
   `start` and `end` are offsets into the source document, so
   `doc.text.slice(start, end) === quote` always holds. Your code still gets the
   full result, with per-head scores, in `steps[].toolResults`.
-- **`verifiedCode` is opt-in:** `syzygyTools(engine, { code: true })`. It
-  runs corpus code in a Bun subprocess with a stripped environment and a
-  timeout. That is process isolation, not a security sandbox. Enable it only
-  for corpora you trust, or pass a `codeRunner` backed by a real sandbox.
+- **`verifiedCode` is opt-in:** `syzygyTools(engine, { code: true })`. By
+  default it runs corpus code in a Bun subprocess with a stripped environment
+  and a timeout. That is process isolation, not a security sandbox. To
+  confine it, pass `codeRunner: selectCodeRunner({ requireSandbox: true })
+.runner`: bubblewrap on Linux blocks network and host files; sandbox-exec
+  on macOS blocks network and writes but not reads. Windows has no sandbox
+  runner, so enable it there only for corpora you trust.
 - **`searchCorpus` continues a phrase; it doesn't answer a question.** "the
   lighthouse keeper writes" works; "what does the lighthouse keeper write"
   is refused. The tool description tells the model this.

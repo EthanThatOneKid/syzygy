@@ -150,11 +150,30 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 | Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.                 |
 | Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins. |
 
-The code lane runs candidates in a Bun subprocess with a temp working
-directory, no inherited secrets in its environment, and a 10-second timeout.
-Bun has no runtime permission model, so this is process isolation, not a
-security sandbox. Only verify corpora you trust, or inject a `CodeRunner`
-backed by an OS sandbox. See [DESIGN.md](DESIGN.md).
+By default the code lane is not a sandbox. It runs each candidate in a Bun
+subprocess with a temp working directory, no inherited secrets in its
+environment, and a 10-second timeout. Bun has no runtime permission model, so
+candidate code can still read and write your files and use the network.
+
+To confine it, pass an OS-sandbox runner. `selectCodeRunner` picks the
+strongest one available and says which. With `requireSandbox: true` it throws
+instead of falling back to process isolation.
+
+```ts
+import { selectCodeRunner, verifyCode } from "./mod.ts";
+
+const { runner, kind } = selectCodeRunner({ requireSandbox: true }); // kind: "bubblewrap" on Linux
+const verified = await verifyCode(candidates, tests, runner);
+```
+
+| Platform | Runner       | Confined                                                                                                                            | Not confined                        |
+| -------- | ------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| Linux    | bubblewrap   | Network. Filesystem: read-only root with only `/usr`, system libraries and Bun; `$HOME` absent; temp dir is the only writable path. | CPU and memory, beyond the timeout. |
+| macOS    | sandbox-exec | Network. Writes outside the temp dir.                                                                                               | File reads. CPU and memory.         |
+| Windows  | none         | Nothing beyond process isolation.                                                                                                   | Files and network.                  |
+
+bubblewrap needs `bwrap` on `PATH` and unprivileged user namespaces; on
+Ubuntu, install it with `apt-get install bubblewrap`. See [DESIGN.md](DESIGN.md).
 
 ## Library use
 
@@ -375,8 +394,9 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   lives in the heap, about 30 MB per million tokens. A trillion-token corpus
   would need an FM-index and memory-mapped shards
   ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
-- **The code lane is not a sandbox.** It isolates the process only; see
-  [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
+- **The code lane is not a sandbox by default.** It isolates the process
+  only, unless you pass an OS-sandbox runner (Linux, macOS). Windows has none.
+  See [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
 - **Narrow lanes.** Math has no variables or functions. Synthesis picks from
   a small fixed library of list-to-number programs (`sum(e)`, `max(e)`,
   `first + last`, ...), so it can't find anything outside it. The code lane
