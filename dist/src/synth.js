@@ -65,41 +65,110 @@ const LIBRARY = [
         run: (xs) => xs.filter((e) => e > 0).length,
     },
 ];
-/**
- * Find the simplest program in the library that fits every example, also
- * trying affine fits a * f(xs) + b with small integer coefficients over the
- * library. Returns null when nothing verifies.
- */
-export function synthesize(examples) {
-    if (examples.length === 0)
-        return null;
-    const fits = (run) => examples.every((example) => run(example.input) === example.output);
-    for (const candidate of LIBRARY) {
-        if (fits(candidate.run)) {
-            return {
-                program: candidate.program,
-                code: candidate.code,
-                examplesChecked: examples.length,
-            };
-        }
-    }
-    for (const candidate of LIBRARY) {
+/** Inputs used to tell fitting programs apart, shortest first. */
+const PROBES = [
+    [5],
+    [-3],
+    [0],
+    [2, 7],
+    [6, 1],
+    [1, 2, 3],
+    [4, -1, 6],
+    [3, 3, 8, 2],
+];
+/** Render a * f + b, e.g. "2 * sum(e) + 1" or "-2 * (max(e) - min(e)) - 3". */
+function affineProgram(a, program, b) {
+    const f = /^[a-z]+(\([^()]*\))?$/.test(program) ? program : `(${program})`;
+    if (b === 0)
+        return `${a} * ${f}`;
+    return `${a} * ${f} ${b < 0 ? "-" : "+"} ${Math.abs(b)}`;
+}
+/** Every library program, and every affine a * f(xs) + b, that fits all the examples. */
+function fits(examples) {
+    const matches = (run) => examples.every((e) => run(e.input) === e.output);
+    const found = [];
+    LIBRARY.forEach((candidate, i) => {
+        if (matches(candidate.run))
+            found.push({ ...candidate, cost: i / 100 });
+    });
+    LIBRARY.forEach((candidate, i) => {
         for (let a = -3; a <= 3; a++) {
             if (a === 0 || a === 1)
                 continue;
             for (let b = -10; b <= 10; b++) {
                 const run = (xs) => a * candidate.run(xs) + b;
-                if (fits(run)) {
-                    return {
-                        program: `${a} * ${candidate.program} + ${b}`,
-                        code: `(xs) => ${a} * (${candidate.code})(xs) + ${b}`,
-                        examplesChecked: examples.length,
-                    };
-                }
+                if (!matches(run))
+                    continue;
+                // Simplicity prior: fewer signs flipped, then smaller constants, then library order.
+                const cost = 1 +
+                    (a < 0 ? 1 : 0) +
+                    (b < 0 ? 1 : 0) +
+                    Math.abs(a) / 10 +
+                    Math.abs(b) / 100 +
+                    i / 10_000;
+                found.push({
+                    program: affineProgram(a, candidate.program, b),
+                    code: `(xs) => ${a} * (${candidate.code})(xs) + ${b}`,
+                    run,
+                    cost,
+                });
             }
         }
+    });
+    return found.sort((x, y) => x.cost - y.cost);
+}
+/**
+ * Find a program that fits every example, or say why there is none.
+ *
+ * Plain library programs come first; affine fits a * f(xs) + b with small
+ * integer coefficients are tried only when no plain program fits. If two
+ * fitting programs in that tier give different outputs on a probe input,
+ * the examples do not decide the function, and the result is an
+ * "ambiguous" refusal naming that input. Otherwise the fitting programs
+ * agree, and the simplest one is shown.
+ */
+export function synthesizeOrRefuse(examples) {
+    if (examples.length === 0)
+        return { refused: "no-fit" };
+    const all = fits(examples);
+    if (all.length === 0)
+        return { refused: "no-fit" };
+    const best = all[0];
+    const plain = (fit) => fit.cost < 1;
+    const tier = all.filter((fit) => plain(fit) === plain(best));
+    for (const probe of PROBES) {
+        const expected = best.run(probe);
+        if (!Number.isFinite(expected))
+            continue;
+        const other = tier.find((fit) => {
+            const output = fit.run(probe);
+            return Number.isFinite(output) && output !== expected;
+        });
+        if (other) {
+            return {
+                refused: "ambiguous",
+                probe,
+                alternatives: [
+                    { program: best.program, output: expected },
+                    { program: other.program, output: other.run(probe) },
+                ],
+            };
+        }
     }
-    return null;
+    return {
+        program: best.program,
+        code: best.code,
+        examplesChecked: examples.length,
+    };
+}
+/**
+ * Find the simplest program that fits every example. Returns null when
+ * nothing fits or when the examples fit programs that disagree; use
+ * synthesizeOrRefuse to learn which.
+ */
+export function synthesize(examples) {
+    const result = synthesizeOrRefuse(examples);
+    return "refused" in result ? null : result;
 }
 /** Parse "[1,2,3] -> 14; [4,5] -> 41" into examples. */
 export function parseSynthSpec(spec) {

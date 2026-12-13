@@ -4,6 +4,7 @@ import {
   extractCodeCandidates,
   parseSynthSpec,
   synthesize,
+  synthesizeOrRefuse,
   verifyCode,
 } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./assert.ts";
@@ -51,7 +52,34 @@ test("synth lane refuses when nothing fits", () => {
     null,
   );
   assertEquals(synthesize([]), null);
+  assertEquals(synthesizeOrRefuse([]), { refused: "no-fit" });
   assertThrows(() => parseSynthSpec("nonsense"));
+});
+
+test("synth lane refuses ambiguous examples and names an input that decides", () => {
+  // Both inputs sum to 3, so 2 * sum(e) + 1 and -1 * sum(e) + 10 both fit.
+  const spec = "[1,2] -> 7; [3] -> 7";
+  assertEquals(synthesize(parseSynthSpec(spec)), null);
+  const result = synthesizeOrRefuse(parseSynthSpec(spec));
+  assert("refused" in result && result.refused === "ambiguous");
+  assertEquals(result.probe, [5]);
+  assertEquals(result.alternatives, [
+    { program: "2 * sum(e) + 1", output: 11 },
+    { program: "-1 * sum(e) + 10", output: 5 },
+  ]);
+  // Answering the probe settles it.
+  const settled = synthesizeOrRefuse(parseSynthSpec(`${spec}; [5] -> 11`));
+  assert(!("refused" in settled));
+  assertEquals(settled.program, "2 * sum(e) + 1");
+});
+
+test("synth lane shows the simplest of programs that agree", () => {
+  // Composite programs are parenthesized and negative offsets read as subtraction.
+  const result = synthesizeOrRefuse(
+    parseSynthSpec("[1,5,2] -> 5; [10,3] -> 11; [4] -> -3; [2,9] -> 11"),
+  );
+  assert(!("refused" in result));
+  assertEquals(result.program, "2 * (max(e) - min(e)) - 3");
 });
 
 const CODE_DOCS = [

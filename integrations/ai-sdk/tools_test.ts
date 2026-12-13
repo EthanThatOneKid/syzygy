@@ -137,6 +137,20 @@ test("synthesizeFunction finds, refuses, and rejects bad input", async () => {
       reason: "no-fit",
     },
   );
+  assertEquals(
+    await run<SynthesizeFunctionOutput>(synthesizeFunction, {
+      examples: "[1,2,3] -> 3; [7,7] -> 2",
+    }),
+    {
+      refused: true,
+      reason: "ambiguous",
+      probe: [-3],
+      alternatives: [
+        { program: "length", output: 1 },
+        { program: "count of positive e", output: 0 },
+      ],
+    },
+  );
   const bad = await run<SynthesizeFunctionOutput>(synthesizeFunction, {
     examples: "one two three",
   });

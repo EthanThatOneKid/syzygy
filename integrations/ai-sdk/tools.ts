@@ -19,7 +19,7 @@ import {
   parseSynthSpec,
   type SourceDocument,
   type StopReason,
-  synthesize,
+  synthesizeOrRefuse,
   verifyCode,
 } from "../../mod.ts";
 
@@ -65,6 +65,13 @@ export type ExactMathOutput =
 
 export type SynthesizeFunctionOutput =
   | Refusal
+  | {
+      refused: true;
+      reason: "ambiguous";
+      /** Ask the user what this input should give. */
+      probe: number[];
+      alternatives: { program: string; output: number }[];
+    }
   | { refused: false; program: string; code: string; examplesChecked: number }
   | { error: string };
 
@@ -195,7 +202,8 @@ function baseTools(engine: Engine, options: SyzygyToolsOptions): SyzygyTools {
   const synthesizeFunction = tool({
     description:
       "Find the simplest function from a list of numbers to a number that fits every example, " +
-      "verified against all of them. Refuses when no program fits.",
+      "verified against all of them. Refuses when no program fits, or when programs that fit disagree " +
+      "on a probe input; then ask what that input should give.",
     inputSchema: jsonSchema<{ examples: string }>({
       type: "object",
       properties: {
@@ -214,9 +222,16 @@ function baseTools(engine: Engine, options: SyzygyToolsOptions): SyzygyTools {
       } catch (error) {
         return { error: errorMessage(error) };
       }
-      const result = synthesize(parsed);
-      if (!result) return { refused: true, reason: "no-fit" };
-      return { refused: false, ...result };
+      const result = synthesizeOrRefuse(parsed);
+      if (!("refused" in result)) return { refused: false, ...result };
+      if (result.refused === "no-fit")
+        return { refused: true, reason: "no-fit" };
+      return {
+        refused: true,
+        reason: "ambiguous",
+        probe: result.probe,
+        alternatives: result.alternatives,
+      };
     },
   });
 

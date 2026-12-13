@@ -17,7 +17,7 @@ import {
   evaluateMath,
   parseSynthSpec,
   type SourceDocument,
-  synthesize,
+  synthesizeOrRefuse,
   tokenize,
   tokenValues,
 } from "../mod.ts";
@@ -162,12 +162,13 @@ function mathSuite(): SuiteResult {
 }
 
 // Examples in, expected program out. The program must also be right on
-// held-out inputs it never saw, and nothing may be returned when no
-// program in the library fits.
+// held-out inputs it never saw. "no-fit" cases must refuse because nothing
+// fits; "ambiguous" cases must refuse because fitting programs disagree,
+// and the suggested probe input must actually tell the two apart.
 function synthesisSuite(): SuiteResult {
   const cases: {
     spec: string;
-    program: string | null;
+    program: string | "no-fit" | "ambiguous";
     heldOut?: [number[], number][];
   }[] = [
     {
@@ -185,7 +186,11 @@ function synthesisSuite(): SuiteResult {
       program: "max(e)",
       heldOut: [[[-4, -7], -4]],
     },
-    { spec: "[1,2,3] -> 3; [7,7] -> 2", program: "length", heldOut: [[[], 0]] },
+    {
+      spec: "[1,2,3] -> 3; [7,7] -> 2; [-1] -> 1",
+      program: "length",
+      heldOut: [[[], 0]],
+    },
     {
       spec: "[1,5,2] -> 4; [10,3] -> 7",
       program: "max(e) - min(e)",
@@ -217,33 +222,45 @@ function synthesisSuite(): SuiteResult {
       heldOut: [[[5], 11]],
     },
     {
-      spec: "[1,2] -> 5; [4,1] -> 11; [0] -> -1",
-      program: "3 * max(e) + -1",
+      spec: "[1,2] -> 5; [4,1] -> 11; [0] -> -1; [3,5] -> 14",
+      program: "3 * max(e) - 1",
       heldOut: [[[2, 7], 20]],
     },
-    // Underspecified: 2 * sum(e) + 1 was meant, but -1 * sum(e) + 10 also
-    // fits both examples and is tried first. Fails until synthesis prefers
-    // the simpler coefficients.
     {
-      spec: "[1,2] -> 7; [3] -> 7",
+      spec: "[1,2] -> 7; [4] -> 9; [2,5] -> 15",
       program: "2 * sum(e) + 1",
       heldOut: [[[5], 11]],
     },
-    { spec: "[1,2] -> 100; [1,2] -> 101", program: null },
-    { spec: "[1] -> 1000; [2] -> 7; [3] -> 0", program: null },
+    // Both inputs sum to 3, so 2 * sum(e) + 1 and -1 * sum(e) + 10 both fit.
+    { spec: "[1,2] -> 7; [3] -> 7", program: "ambiguous" },
+    // -2 * (max(e) - min(e)) + 9 fits as well as 2 * sum(e) + 1.
+    { spec: "[1,2] -> 7; [4] -> 9", program: "ambiguous" },
+    // 3 * max(e) - 1, 3 * product(e) - 1 and 3 * (sum of even e) - 1 all fit.
+    { spec: "[1,2] -> 5; [4,1] -> 11; [0] -> -1", program: "ambiguous" },
+    // All inputs positive: length and count of positive e agree on them.
+    { spec: "[1,2,3] -> 3; [7,7] -> 2", program: "ambiguous" },
+    { spec: "[1,2] -> 100; [1,2] -> 101", program: "no-fit" },
+    { spec: "[1] -> 1000; [2] -> 7; [3] -> 0", program: "no-fit" },
   ];
   return suite(
     "synthesis",
     cases.map(({ spec, program, heldOut = [] }) => {
       const examples = parseSynthSpec(spec);
-      const result = synthesize(examples);
-      if (program === null)
+      const result = synthesizeOrRefuse(examples);
+      const label = `${spec} => ${program}`;
+      if (program === "no-fit" || program === "ambiguous") {
+        if (!("refused" in result)) return pass(label, false, result.program);
+        if (result.refused !== program)
+          return pass(label, false, result.refused);
+        if (result.refused === "no-fit") return pass(label, true, "no-fit");
+        const [first, second] = result.alternatives;
         return pass(
-          `${spec} => none`,
-          result === null,
-          result?.program ?? "none",
+          label,
+          first.output !== second.output,
+          `[${result.probe}]: ${first.program} = ${first.output}, ${second.program} = ${second.output}`,
         );
-      if (!result) return pass(`${spec} => ${program}`, false, "none");
+      }
+      if ("refused" in result) return pass(label, false, result.refused);
       // The code string is the library's own, not corpus text.
       const run = new Function(`return ${result.code}`)() as (
         xs: number[],
@@ -255,7 +272,7 @@ function synthesisSuite(): SuiteResult {
       const ok =
         result.program === program &&
         checks.every(([input, output]) => run(input) === output);
-      return pass(`${spec} => ${program}`, ok, result.program);
+      return pass(label, ok, result.program);
     }),
   );
 }

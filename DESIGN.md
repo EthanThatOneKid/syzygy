@@ -306,8 +306,13 @@ a diversity term is the obvious next step for prose.
   (`0.1 + 0.2 = 3/10`). Integer exponents only; anything that cannot be exact is
   rejected rather than approximated.
 - **Synthesis** — a small program library (sums, products, extrema, filtered and
-  alternating sums, …) plus affine fits `a·f(xs) + b`, simplest first, verified
-  against every example. Single-expression functions over integer lists, same
+  alternating sums, …) plus affine fits `a·f(xs) + b`, verified against every
+  example. Plain programs beat affine ones. Within that tier, every fitting
+  program runs on eight fixed probe inputs: if any two disagree, the result is
+  an `ambiguous` refusal naming the probe, as FlashFill asks the user for one
+  more example. If they all agree, a simplicity prior (fewer negative signs,
+  then smaller constants) picks which equivalent program to show, which never
+  changes the outputs. Single-expression functions over integer lists, same
   stated limit as the original.
 - **Web** — `fetchPages` (`src/web.ts`) fetches each URL with the standard
   `fetch`, so it runs on every runtime. It follows redirects itself

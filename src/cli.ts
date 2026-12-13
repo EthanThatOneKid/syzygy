@@ -13,7 +13,7 @@ import {
   type SourceDocument,
   Store,
   type StoreOptions,
-  synthesize,
+  synthesizeOrRefuse,
   verifyCode,
 } from "../mod.ts";
 import { createHandler } from "./server.ts";
@@ -258,9 +258,19 @@ async function main(): Promise<number> {
   }
 
   if (args.synth !== undefined) {
-    const result = synthesize(parseSynthSpec(args.synth));
-    if (!result) {
-      console.error("no program in the library fits every example");
+    const result = synthesizeOrRefuse(parseSynthSpec(args.synth));
+    if ("refused" in result) {
+      if (args.json) console.log(JSON.stringify(result, null, 2));
+      else if (result.refused === "no-fit")
+        console.error("no program in the library fits every example");
+      else {
+        const [first, second] = result.alternatives;
+        console.error(
+          `ambiguous: ${first.program} and ${second.program} both fit, ` +
+            `but give ${first.output} and ${second.output} for [${result.probe}]. ` +
+            `Add an example for [${result.probe}].`,
+        );
+      }
       return 2;
     }
     console.log(
