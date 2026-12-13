@@ -10,8 +10,19 @@ Syzygy for the [Vercel AI SDK](https://ai-sdk.dev), in two parts:
 
 Neither part needs the other.
 
-The package lives in this repo only, not on npm. It needs `ai@^7` and
-`@ai-sdk/provider@^4`.
+Install syzygy from GitHub (it is not on npm) with `ai@^7`, then import
+this integration from `syzygy/ai-sdk`:
+
+```sh
+bun add github:EthanThatOneKid/syzygy ai
+npm install github:EthanThatOneKid/syzygy ai zod
+pnpm add github:EthanThatOneKid/syzygy ai zod
+```
+
+`zod` is a peer dependency of `ai`; Bun installs it for you. The integration runs on
+Node 24 and Bun, except `syzygyTools` with `code: true`, which needs Bun.
+See [Library use](../../README.md#library-use) for pinning a version and
+the pnpm build step.
 
 ## At a glance
 
@@ -41,7 +52,7 @@ requests. You can extend routing, argument reading and answers; see below.
 
 ```ts
 import { generateText, isStepCount } from "ai";
-import { createSyzygy } from "./mod.ts";
+import { createSyzygy } from "syzygy/ai-sdk";
 
 const syzygy = createSyzygy({ engine });
 
@@ -281,7 +292,12 @@ call, not a call with just "2/9".
 A new purpose is a rule set plus a reader:
 
 ```ts
-import { createSyzygy, NUMBER_WORDS, pattern, readerParser } from "./mod.ts";
+import {
+  createSyzygy,
+  NUMBER_WORDS,
+  pattern,
+  readerParser,
+} from "syzygy/ai-sdk";
 
 const percent = readerParser("percent", {
   purpose: "a percentage",
@@ -368,8 +384,8 @@ decides when to call each tool:
 
 ```ts
 import { generateText, isStepCount } from "ai";
-import { Engine } from "../../mod.ts";
-import { syzygyTools } from "./mod.ts";
+import { Engine } from "syzygy";
+import { syzygyTools } from "syzygy/ai-sdk";
 
 const { text } = await generateText({
   model: "anthropic/claude-sonnet-5.5",
