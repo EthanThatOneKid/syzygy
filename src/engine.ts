@@ -13,7 +13,11 @@ import { detokenize, keywords, tokenValues } from "./tokenizer.ts";
  * not a hidden logit.
  */
 export interface HeadScores {
-  /** Longer matched context is a stronger continuation signal. */
+  /**
+   * 1 for a span from the step's longest context match, minus 0.2 for each
+   * backoff level below it. Longer matched context is a stronger
+   * continuation signal.
+   */
   continuity: number;
   /** How often this span followed a matching context in the corpus. */
   frequency: number;
@@ -34,7 +38,7 @@ export interface HeadWeights {
 }
 
 export const DEFAULT_WEIGHTS: HeadWeights = {
-  continuity: 2.2,
+  continuity: 4,
   frequency: 0.7,
   relevance: 1.2,
   copy: 1.0,
@@ -151,13 +155,14 @@ export class Engine {
       }
 
       const maxOccurrences = Math.max(...candidates.map((c) => c.occurrences));
+      const longest = Math.max(...candidates.map((c) => c.matchLength));
       const scored = candidates.map((candidate) => {
         const heads = scoreHeads(
           candidate,
           promptKeywords,
           emittedValues,
           emittedSpanKeys,
-          maxMatch,
+          longest,
           maxOccurrences,
         );
         const score =
@@ -243,22 +248,30 @@ export class Engine {
         }
         // The top few backoff levels carry almost all of the signal;
         // walking every level to minMatch floods the heads with noise.
-        if (longest - length >= 4) break;
+        if (longest - length >= BACKOFF_LEVELS) break;
       }
     }
     return all;
   }
 }
 
+/** Backoff levels pooled below the longest match at each step. */
+const BACKOFF_LEVELS = 4;
+
 function scoreHeads(
   candidate: CandidateSpan,
   promptKeywords: Set<string>,
   emittedValues: string[],
   emittedSpanKeys: Set<string>,
-  maxMatch: number,
+  longest: number,
   maxOccurrences: number,
 ): HeadScores {
-  const continuity = Math.min(candidate.matchLength / maxMatch, 1);
+  // Relative to this step's longest match across all stores, not to
+  // maxMatch: early in generation the context is short, and a fixed scale
+  // made the gap between the longest match and a backoff level too small
+  // to matter (#42).
+  const continuity =
+    1 - (longest - candidate.matchLength) / (BACKOFF_LEVELS + 1);
   const frequency =
     Math.log1p(candidate.occurrences) / Math.log1p(Math.max(maxOccurrences, 1));
 

@@ -95,6 +95,36 @@ test("engine respects maxTokens", () => {
   assert(tokens <= 6, `emitted roughly ${tokens} tokens for maxTokens=5`);
 });
 
+test("greedy prefers the longest match over a more frequent backoff span", () => {
+  const engine = Engine.fromDocuments([
+    { id: "a", text: "The tide comes in over the wet sand." },
+    {
+      id: "b",
+      text:
+        "The hills roll. Birds fly over the hills. Wind blows over the hills. " +
+        "Rain falls over the hills. Snow lies over the hills.",
+    },
+  ]);
+  const result = engine.generate("By the hills the tide comes in over the", {
+    maxTokens: 3,
+  });
+  assertEquals(result.text, "wet sand.");
+  assertEquals(result.spans[0].heads.continuity, 1);
+});
+
+test("greedy backs off when the longest match would repeat itself", () => {
+  const engine = Engine.fromDocuments([
+    { id: "c", text: "A cat naps. A cat naps. A cat naps." },
+    { id: "d", text: "cat naps. A cat naps. A dog barks." },
+  ]);
+  const result = engine.generate("A cat naps.", { maxTokens: 8 });
+  assertEquals(result.text, "A cat naps. A dog barks.");
+  assert(
+    result.spans[1].heads.continuity < 1,
+    "second span should come from a backoff level",
+  );
+});
+
 test("HTTP handler serves health and generate", async () => {
   const handler = createHandler(Engine.fromDocuments(DOCS));
 

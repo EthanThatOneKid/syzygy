@@ -1,7 +1,7 @@
 import { Store, } from "./store.js";
 import { detokenize, keywords, tokenValues } from "./tokenizer.js";
 export const DEFAULT_WEIGHTS = {
-    continuity: 2.2,
+    continuity: 4,
     frequency: 0.7,
     relevance: 1.2,
     copy: 1.0,
@@ -54,8 +54,9 @@ export class Engine {
                 break;
             }
             const maxOccurrences = Math.max(...candidates.map((c) => c.occurrences));
+            const longest = Math.max(...candidates.map((c) => c.matchLength));
             const scored = candidates.map((candidate) => {
-                const heads = scoreHeads(candidate, promptKeywords, emittedValues, emittedSpanKeys, maxMatch, maxOccurrences);
+                const heads = scoreHeads(candidate, promptKeywords, emittedValues, emittedSpanKeys, longest, maxOccurrences);
                 const score = weights.continuity * heads.continuity +
                     weights.frequency * heads.frequency +
                     weights.relevance * heads.relevance +
@@ -120,15 +121,21 @@ export class Engine {
                 }
                 // The top few backoff levels carry almost all of the signal;
                 // walking every level to minMatch floods the heads with noise.
-                if (longest - length >= 4)
+                if (longest - length >= BACKOFF_LEVELS)
                     break;
             }
         }
         return all;
     }
 }
-function scoreHeads(candidate, promptKeywords, emittedValues, emittedSpanKeys, maxMatch, maxOccurrences) {
-    const continuity = Math.min(candidate.matchLength / maxMatch, 1);
+/** Backoff levels pooled below the longest match at each step. */
+const BACKOFF_LEVELS = 4;
+function scoreHeads(candidate, promptKeywords, emittedValues, emittedSpanKeys, longest, maxOccurrences) {
+    // Relative to this step's longest match across all stores, not to
+    // maxMatch: early in generation the context is short, and a fixed scale
+    // made the gap between the longest match and a backoff level too small
+    // to matter (#42).
+    const continuity = 1 - (longest - candidate.matchLength) / (BACKOFF_LEVELS + 1);
     const frequency = Math.log1p(candidate.occurrences) / Math.log1p(Math.max(maxOccurrences, 1));
     let overlap = 0;
     for (const value of new Set(candidate.values)) {
