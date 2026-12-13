@@ -1,22 +1,37 @@
 /**
- * Generation throughput benchmark.
+ * Index and generation benchmark.
  *
- *   bun run bench [CORPUS_DIR] [MAX_FILES]
+ *   bun run bench [CORPUS_DIR] [MAX_FILES] [SHARDS]
  *
  * Indexes every .md/.txt file under CORPUS_DIR (default: examples/corpus),
- * then continues 50 prompts drawn from the corpus itself (six-token windows,
- * so every prompt is covered) for up to 200 tokens each, greedy and sampled.
- * Tokens are Syzygy tokens: words and single punctuation marks. It also
- * saves the index to a temp file and loads it back; generation runs on the
- * loaded index, so its output digests match a freshly built one.
+ * saves the index to a temp file and loads it back, memory-mapped too where
+ * Bun supports it (not on Windows). It also builds the corpus as SHARDS
+ * shards (default 4), saves and loads them.
+ *
+ * Each variant then continues 50 prompts drawn from the corpus itself
+ * (six-token windows, so every prompt is covered) for up to 200 tokens each,
+ * greedy and sampled. Tokens are Syzygy tokens: words and single punctuation
+ * marks. Built, loaded and mapped stores print the same output digests.
+ * Sharded ones match too unless a pattern occurs more than 400 times, where
+ * each shard samples its own share (see `src/sharded.ts`).
+ *
+ * For heap use, see `bench/memory.ts`.
  */
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Engine, Store, tokenize } from "../mod.ts";
+import {
+  buildShards,
+  Engine,
+  ShardedStore,
+  type SpanSearch,
+  Store,
+  tokenize,
+} from "../mod.ts";
 
 const root = process.argv[2] ?? "examples/corpus";
 const maxFiles = Number(process.argv[3] ?? Infinity);
+const shardCount = Number(process.argv[4] ?? 4);
 
 async function walk(dir: string, out: string[]): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -36,66 +51,107 @@ const docs = await Promise.all(
   files.map(async (path) => ({ id: path, text: await readFile(path, "utf8") })),
 );
 
-let start = performance.now();
-const built = Engine.fromDocuments(docs);
-const buildSeconds = (performance.now() - start) / 1000;
-console.log(
-  `${docs.length} docs, ${built.tokenCount.toLocaleString()} tokens, ` +
-    `index built in ${buildSeconds.toFixed(2)}s`,
-);
-
-const dir = await mkdtemp(join(tmpdir(), "syzygy-bench-"));
-const indexPath = join(dir, "corpus.syz");
-start = performance.now();
-await built.stores[0].save(indexPath);
-const saveSeconds = (performance.now() - start) / 1000;
-start = performance.now();
-const engine = new Engine([await Store.load(indexPath)]);
-const loadSeconds = (performance.now() - start) / 1000;
-const bytes = built.stores[0].toBytes().length;
-const size =
+const time = async <T>(fn: () => T | Promise<T>): Promise<[T, string]> => {
+  const start = performance.now();
+  const value = await fn();
+  return [value, `${((performance.now() - start) / 1000).toFixed(2)}s`];
+};
+const megabytes = (bytes: number) =>
   bytes < 1e6
     ? `${(bytes / 1e3).toFixed(0)} KB`
     : `${(bytes / 1e6).toFixed(1)} MB`;
-await rm(dir, { recursive: true, force: true });
+
+const [built, buildTime] = await time(() => new Store("corpus", docs));
 console.log(
-  `  index file ${size}, saved in ${saveSeconds.toFixed(2)}s, ` +
-    `loaded in ${loadSeconds.toFixed(2)}s`,
+  `${docs.length} docs, ${built.tokenCount.toLocaleString()} tokens, ` +
+    `index built in ${buildTime}`,
 );
 
-// Deterministic prompt sampling so runs are comparable.
-let seed = 42;
-const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
-const prompts: string[] = [];
-while (prompts.length < 50) {
-  const doc = docs[Math.floor(random() * docs.length)];
-  const tokens = tokenize(doc.text);
-  if (tokens.length < 20) continue;
-  const i = Math.floor(random() * (tokens.length - 10));
-  prompts.push(doc.text.slice(tokens[i].start, tokens[i + 5].end));
-}
+const dir = await mkdtemp(join(tmpdir(), "syzygy-bench-"));
+const variants: [string, SpanSearch][] = [["built", built]];
+try {
+  const indexPath = join(dir, "corpus.syz");
+  const [, saveTime] = await time(() => built.save(indexPath));
+  const [loaded, loadTime] = await time(() => Store.load(indexPath));
+  variants.push(["loaded", loaded]);
+  let mapped = "mmap not supported here";
+  if (process.platform !== "win32") {
+    const [store, mmapTime] = await time(() =>
+      Store.load(indexPath, { mmap: true }),
+    );
+    variants.push(["mmap", store]);
+    mapped = `mmap-loaded in ${mmapTime}`;
+  }
+  console.log(
+    `  index file ${megabytes(built.toBytes().length)}, saved in ${saveTime}, ` +
+      `loaded in ${loadTime}, ${mapped}`,
+  );
 
-for (const temperature of [0, 1]) {
-  let emitted = 0;
-  let spans = 0;
-  let digest = 0;
-  start = performance.now();
-  for (const prompt of prompts) {
-    const result = engine.generate(prompt, {
-      maxTokens: 200,
-      temperature,
-      seed: 1,
-    });
-    emitted += tokenize(result.text).length;
-    spans += result.spans.length;
-    for (let i = 0; i < result.text.length; i++) {
-      digest = (digest * 31 + result.text.charCodeAt(i)) >>> 0;
+  const positions = built.tokenCount + docs.length;
+  // A little slack, since documents are not split across shards.
+  const shardTokens = Math.ceil((positions / shardCount) * 1.01) + 1;
+  const [shards, shardTime] = await time(
+    () => new ShardedStore(buildShards("corpus", docs, shardTokens)),
+  );
+  const shardDir = join(dir, "shards");
+  await mkdir(shardDir);
+  const paths = await shards.save(shardDir);
+  const [loadedShards, shardLoadTime] = await time(() =>
+    ShardedStore.load(paths),
+  );
+  variants.push([`${paths.length} shards`, loadedShards]);
+  let shardMapped = "";
+  if (process.platform !== "win32") {
+    const [store, mmapTime] = await time(() =>
+      ShardedStore.load(paths, { mmap: true }),
+    );
+    variants.push([`${paths.length} shards mmap`, store]);
+    shardMapped = `, mmap-loaded in ${mmapTime}`;
+  }
+  console.log(
+    `  ${paths.length} shards built in ${shardTime}, ` +
+      `loaded in ${shardLoadTime}${shardMapped}`,
+  );
+
+  // Deterministic prompt sampling so runs are comparable.
+  let seed = 42;
+  const random = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+  const prompts: string[] = [];
+  while (prompts.length < 50) {
+    const doc = docs[Math.floor(random() * docs.length)];
+    const tokens = tokenize(doc.text);
+    if (tokens.length < 20) continue;
+    const i = Math.floor(random() * (tokens.length - 10));
+    prompts.push(doc.text.slice(tokens[i].start, tokens[i + 5].end));
+  }
+
+  for (const [name, store] of variants) {
+    const engine = new Engine([store]);
+    for (const temperature of [0, 1]) {
+      let emitted = 0;
+      let spans = 0;
+      let digest = 0;
+      const start = performance.now();
+      for (const prompt of prompts) {
+        const result = engine.generate(prompt, {
+          maxTokens: 200,
+          temperature,
+          seed: 1,
+        });
+        emitted += tokenize(result.text).length;
+        spans += result.spans.length;
+        for (let i = 0; i < result.text.length; i++) {
+          digest = (digest * 31 + result.text.charCodeAt(i)) >>> 0;
+        }
+      }
+      const seconds = (performance.now() - start) / 1000;
+      console.log(
+        `  ${name}, temperature ${temperature}: ${emitted} tokens in ${seconds.toFixed(2)}s = ` +
+          `${Math.round(emitted / seconds).toLocaleString()} tokens/s ` +
+          `(${(emitted / Math.max(spans, 1)).toFixed(1)} tokens/span, output digest ${digest.toString(16)})`,
+      );
     }
   }
-  const seconds = (performance.now() - start) / 1000;
-  console.log(
-    `  temperature ${temperature}: ${emitted} tokens in ${seconds.toFixed(2)}s = ` +
-      `${Math.round(emitted / seconds).toLocaleString()} tokens/s ` +
-      `(${(emitted / Math.max(spans, 1)).toFixed(1)} tokens/span, output digest ${digest.toString(16)})`,
-  );
+} finally {
+  await rm(dir, { recursive: true, force: true });
 }

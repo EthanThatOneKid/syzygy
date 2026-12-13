@@ -1,6 +1,7 @@
 import {
   type CandidateSpan,
   type SourceDocument,
+  type SpanSearch,
   type SpanSource,
   Store,
 } from "./store.ts";
@@ -93,9 +94,10 @@ export interface GenerateResult {
  * the document and character offsets it was copied from.
  */
 export class Engine {
-  readonly stores: Store[];
+  readonly stores: SpanSearch[];
 
-  constructor(stores: Store[]) {
+  /** Stores to search: `Store`s, `ShardedStore`s, or both. */
+  constructor(stores: SpanSearch[]) {
     if (stores.length === 0) {
       throw new Error("Engine needs at least one store");
     }
@@ -222,7 +224,7 @@ export class Engine {
    * matches offer the stitches that let generation change direction.
    */
   #candidates(
-    stores: Store[],
+    stores: SpanSearch[],
     context: string[],
     minMatch: number,
     maxMatch: number,
@@ -337,7 +339,7 @@ export function collapseWhitespace(quote: string): string {
 function separator(
   previous: EmittedSpan,
   next: CandidateSpan,
-  stores: Store[],
+  stores: SpanSearch[],
   emittedTexts: string[],
 ): string {
   const a = previous.source;

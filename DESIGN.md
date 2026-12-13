@@ -109,7 +109,11 @@ word-level keeps provenance human-readable, which matters more at this scale.
 
 Prefix-doubling construction with counting sort, O(n log n). Documents are
 concatenated with separator id 0, which no pattern contains, so matches cannot
-cross document boundaries. Occurrence lookup is two binary searches;
+cross document boundaries. Separators sort before every token and before each
+other by position, so a suffix comparison stops at the end of its document:
+two suffixes that agree up to there sort by document. That makes the order the
+same whether documents sit in one store or in several shards. Occurrence
+lookup is two binary searches;
 longest-suffix match binary-searches the length, which is monotonic. Huge
 occurrence sets are evenly sampled rather than truncated, to avoid
 suffix-array-order bias.
@@ -127,6 +131,8 @@ sections that each start on an 8-byte boundary:
   All are raw little-endian Int32.
 - **Strings:** store name, document ids and vocabulary as small JSON
   sections, and the documents' text as one UTF-8 section.
+- **Shard:** for a shard of a larger corpus, its number, the shard count and
+  the corpus-wide index of its first document.
 
 Why this shape:
 
@@ -149,9 +155,88 @@ Why this shape:
 The store itself now keeps tokens as these flat arrays rather than token
 objects, so a freshly built store also uses less heap.
 
-What #27 will still need: the CRC reads every byte, so a memory-mapped loader
-should make it optional; text and vocabulary are decoded into JS strings on
-load; and ids are Int32, so one shard holds under 2^31 tokens.
+Format version 2 added the shard section and the separator order above.
+Version 1 files are refused with "rebuild the index".
+
+### Large corpora
+
+Two things let a corpus outgrow the heap
+([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)): memory-mapped
+loading and shards. An FM-index is not done yet.
+
+**Memory-mapped loading.** `Store.load(path, { mmap: true })` maps the file
+with `Bun.mmap` (a private mapping, so nothing can write back to it). The
+token arrays are views into the mapping, so they live in the OS page cache,
+not the heap: they take resident memory only once read, and the OS can drop
+them under pressure. Document text is decoded when a span first reads it,
+and only the 256 most recent texts are kept. The vocabulary and document ids
+are still decoded on load.
+
+The trade-offs:
+
+- **No checksum by default.** Checking the CRC reads every byte, which undoes
+  the point of mapping. The header, versions, length and section bounds are
+  still checked, so a truncated or foreign file fails at load.
+  `verify: true` (CLI `--verify`) restores the full check. Without it, flipped
+  bits in the token arrays go unnoticed, and a corrupt document text fails
+  only when a span first reads it.
+- **Do not change a mapped file.** Truncating it while it is mapped is
+  undefined behaviour (on Linux, a `SIGBUS`). Write a new file and swap it in.
+- **Not on Windows.** Bun 1.4.5 has `Bun.mmap` but throws "not supported on
+  Windows", so `mmap` gives a clear error there and a normal load is the only
+  option.
+
+**Shards.** `buildShards(name, documents, shardTokens)` splits a corpus into
+stores of at most `shardTokens` positions each, never splitting a document.
+`ShardedStore` searches them as one store with one name, so provenance looks
+the same as from a single store. Positions are numbers, not Int32, so the
+corpus can pass 2^31 tokens while each shard stays under it; the per-shard
+format did not change.
+
+Shards are built in turn with one growing vocabulary, so a token has the same
+id in every shard and each shard's vocabulary is a prefix of the last one's.
+Loading checks that, and that the shard numbers and document counts line up,
+so shards from different builds, a missing shard, or a reordered set fail
+with an error. Loaded shards share one vocabulary array.
+
+A lookup searches each shard and merges the hits in corpus-wide suffix order
+(token by token, then by document at a separator). With the separator order
+above, that is exactly the range a single store would have, so counts,
+occurrences and candidates match. The one difference is sampling: when a
+pattern occurs more than `maxOccurrences` times (400), a single store samples
+its whole range evenly, while a sharded store gives each shard a share in
+proportion to its count and samples each range evenly. Both read the same
+number of occurrences, but not the same ones, so candidates, their counts and
+the output can differ on large corpora. Picking a single store's exact sample
+would mean selecting ranks across shards, many suffix comparisons per lookup.
+Tests check exact equality on corpora under that limit and the sample size
+above it.
+
+Each lookup costs one binary search per shard, so generation slows as shards
+are added.
+
+**FM-index: not yet.** Today a store keeps five Int32 arrays, 20 bytes per
+token. An FM-index would replace two of them, the ids and the suffix array
+(8 bytes per token), with the Burrows-Wheeler transform in a wavelet tree
+(about log2 of the vocabulary in bits per token, 15 bits for 20,000 words,
+plus rank tables) and a suffix array sampled every 32 entries (1 bit per
+token). That is roughly 2.5 to 3 bytes per token instead of 8, an estimate,
+not a measurement. The start, end and document arrays (12 bytes per token)
+would stay, so a whole index would shrink by about a quarter, not by
+several times, unless offsets were also compressed. What blocks it:
+
+- **Forward reads.** Candidates read up to 12 tokens after each occurrence
+  and order hits by the tokens that follow. An FM-index searches backward
+  and recovers a position by walking up to 32 LF steps. Each of up to 400
+  sampled occurrences per lookup would pay that, plus a forward extract.
+- **No dependencies.** The wavelet tree and rank/select structures must be
+  written and tested here.
+- **Construction.** The BWT comes from the suffix array, so it can be built
+  per shard with what exists; one FM-index over a corpus bigger than memory
+  would need external-memory construction.
+
+With memory mapping, the index no longer has to fit in the heap, only on
+disk, so an FM-index is now a size win, not a fit-in-memory requirement.
 
 ### Candidate generation and scoring
 

@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Engine, Store } from "../mod.ts";
+import { Engine, INDEX_FORMAT_VERSION, Store } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./assert.ts";
 
 // CRLF line endings, a surrogate pair and accented letters all shift
@@ -115,7 +115,7 @@ test("load rejects another format or tokenizer version", () => {
   );
   throwsWith(
     () => Store.fromBytes(newerFormat),
-    "index format version 2 is not supported",
+    `index format version ${INDEX_FORMAT_VERSION + 1} is not supported`,
   );
 
   const otherTokenizer = bytes.slice();

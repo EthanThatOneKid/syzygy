@@ -1,10 +1,13 @@
-import { readFile, readdir } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import {
+  buildShards,
   type CodeTest,
   Engine,
   evaluateMath,
   extractCodeCandidates,
+  indexFilesIn,
   parseSynthSpec,
+  ShardedStore,
   type SourceDocument,
   Store,
   synthesize,
@@ -18,6 +21,8 @@ Usage:
   bun run start --prompt "The tide comes in" [--corpus DIR]
   bun run start --corpus DIR --save-index corpus.syz
   bun run start --index corpus.syz --prompt "The tide comes in"
+  bun run start --corpus DIR --save-index shards/ --shard-tokens 100000000
+  bun run start --index shards/ --mmap --prompt "The tide comes in"
   bun run start --math "2/3 + 5/7"
   bun run start --synth "[1,2,3] -> 14; [4,5] -> 41"
   bun run code --code "palindrome" --test "isPalindrome('racecar') => true"
@@ -26,8 +31,15 @@ Usage:
 Generate options:
   --corpus DIR       Directory of .md/.txt/.ts/.js/.py documents
                      (default: examples/corpus)
-  --save-index FILE  Save the corpus index to FILE (then run as usual)
-  --index FILE       Load a saved index instead of reading --corpus
+  --save-index PATH  Save the corpus index to PATH (then run as usual)
+  --shard-tokens N   Split the index into shards of at most N tokens;
+                     --save-index then names a directory of shard files
+  --index PATH       Load a saved index instead of reading --corpus. PATH
+                     is a file or a directory of shards; repeat --index to
+                     list shard files
+  --mmap             Memory-map index files instead of reading them into
+                     the heap (Linux and macOS); skips the checksum
+  --verify           With --mmap, still check each file's checksum
   --prompt TEXT      Prompt to continue from the corpus
   --context FILE     Extra document indexed as the copy-boosted context store
   --max-tokens N     Maximum tokens to emit (default 80)
@@ -47,8 +59,11 @@ prompt, no program fit the examples, or no code candidate passed.
 
 interface Args {
   corpus?: string;
-  index?: string;
+  index: string[];
   saveIndex?: string;
+  shardTokens?: number;
+  mmap: boolean;
+  verify?: boolean;
   prompt?: string;
   context?: string;
   maxTokens?: number;
@@ -66,6 +81,8 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const args: Args = {
+    index: [],
+    mmap: false,
     json: false,
     tests: [],
     serve: false,
@@ -84,7 +101,16 @@ function parseArgs(argv: string[]): Args {
         args.corpus = value();
         break;
       case "--index":
-        args.index = value();
+        args.index.push(value());
+        break;
+      case "--shard-tokens":
+        args.shardTokens = Number(value());
+        break;
+      case "--mmap":
+        args.mmap = true;
+        break;
+      case "--verify":
+        args.verify = true;
         break;
       case "--save-index":
         args.saveIndex = value();
@@ -210,19 +236,51 @@ async function main(): Promise<number> {
     return 0;
   }
 
-  if (args.index !== undefined && args.corpus !== undefined) {
+  if (args.index.length > 0 && args.corpus !== undefined) {
     throw new Error("use --index or --corpus, not both");
   }
-  const store =
-    args.index !== undefined
-      ? await Store.load(args.index)
-      : new Store("corpus", await loadCorpus(args.corpus ?? "examples/corpus"));
+  if (
+    args.shardTokens !== undefined &&
+    (args.saveIndex === undefined || args.index.length > 0)
+  ) {
+    throw new Error("--shard-tokens needs --save-index and --corpus");
+  }
+  let store: Store | ShardedStore;
+  if (args.index.length > 0) {
+    const paths: string[] = [];
+    for (const path of args.index) {
+      if ((await stat(path)).isDirectory()) {
+        const files = await indexFilesIn(path);
+        if (files.length === 0) throw new Error(`no .syz files in ${path}`);
+        paths.push(...files);
+      } else {
+        paths.push(path);
+      }
+    }
+    const sharded = await ShardedStore.load(paths, {
+      mmap: args.mmap,
+      verify: args.verify,
+    });
+    store = sharded.shards.length === 1 ? sharded.shards[0] : sharded;
+  } else {
+    const documents = await loadCorpus(args.corpus ?? "examples/corpus");
+    store =
+      args.shardTokens !== undefined
+        ? new ShardedStore(buildShards("corpus", documents, args.shardTokens))
+        : new Store("corpus", documents);
+  }
   const engine = new Engine([store]);
   const documents = store.documents;
   if (args.saveIndex !== undefined) {
-    await store.save(args.saveIndex);
+    let where = args.saveIndex;
+    if (store instanceof ShardedStore) {
+      await mkdir(args.saveIndex, { recursive: true });
+      where = `${(await store.save(args.saveIndex)).length} shards in ${args.saveIndex}`;
+    } else {
+      await store.save(args.saveIndex);
+    }
     console.error(
-      `saved ${store.tokenCount} tokens from ${documents.length} documents to ${args.saveIndex}`,
+      `saved ${store.tokenCount} tokens from ${documents.length} documents to ${where}`,
     );
     if (args.prompt === undefined && args.code === undefined && !args.serve) {
       return 0;
