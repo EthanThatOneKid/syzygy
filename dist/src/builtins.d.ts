@@ -12,6 +12,16 @@ type Fs = typeof import("node:fs");
 type FsPromises = typeof import("node:fs/promises");
 type Os = typeof import("node:os");
 type Path = typeof import("node:path");
+/** The one `node:dns/promises` function the web lane uses. */
+export interface DnsLookup {
+    lookup(hostname: string, options: {
+        all: true;
+        verbatim?: boolean;
+    }): Promise<{
+        address: string;
+        family: number;
+    }[]>;
+}
 /** `node:fs`, or a clear error naming `feature`. */
 export declare const nodeFs: (feature: string) => Fs;
 /** `node:fs/promises`, or a clear error naming `feature`. */
@@ -20,4 +30,6 @@ export declare const nodeFsPromises: (feature: string) => FsPromises;
 export declare const nodeOs: (feature: string) => Os;
 /** `node:path`, or a clear error naming `feature`. */
 export declare const nodePath: (feature: string) => Path;
+/** `node:dns/promises`, or undefined where the runtime has no resolver. */
+export declare const nodeDnsPromises: () => DnsLookup | undefined;
 export {};

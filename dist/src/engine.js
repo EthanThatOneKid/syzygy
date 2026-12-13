@@ -36,9 +36,14 @@ export class Engine {
         const temperature = options.temperature ?? 0;
         const weights = { ...DEFAULT_WEIGHTS, ...options.weights };
         const random = mulberry32(options.seed ?? 1);
-        const stores = options.contextDocuments?.length
-            ? [new Store("context", options.contextDocuments), ...this.stores]
-            : this.stores;
+        const stores = [];
+        if (options.contextDocuments?.length) {
+            stores.push(new Store("context", options.contextDocuments));
+        }
+        if (options.webDocuments?.length) {
+            stores.push(new Store("web", options.webDocuments));
+        }
+        stores.push(...this.stores);
         const promptKeywords = keywords(prompt);
         const context = tokenValues(prompt);
         const emittedTexts = [];
@@ -145,7 +150,9 @@ function scoreHeads(candidate, promptKeywords, emittedValues, emittedSpanKeys, l
     const relevance = promptKeywords.size === 0
         ? 0
         : overlap / Math.sqrt(candidate.values.length);
-    const copy = candidate.source.store === "context" ? 1 : 0;
+    const copy = candidate.source.store === "context" || candidate.source.store === "web"
+        ? 1
+        : 0;
     let antiLoop = 0;
     if (emittedSpanKeys.has(candidate.values.join(""))) {
         antiLoop = 1;

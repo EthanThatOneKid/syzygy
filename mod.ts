@@ -78,4 +78,14 @@ export type {
   SelectCodeRunnerOptions,
   SelectedCodeRunner,
 } from "./src/sandbox.ts";
+export { extractHtmlText, fetchPages, isPrivateAddress } from "./src/web.ts";
+export type {
+  AddressCheck,
+  FetchPagesOptions,
+  FetchPagesResult,
+  WebErrorCode,
+  WebPage,
+  WebPageError,
+} from "./src/web.ts";
 export { createHandler } from "./src/server.ts";
+export type { HandlerOptions } from "./src/server.ts";

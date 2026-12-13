@@ -51,6 +51,16 @@ bun run start --prompt "The lighthouse keeper writes" \
 Caller-supplied context is indexed on the fly as its own store, and spans copied
 from it are boosted and cited as `context:<file>`.
 
+Pages work the same way. Pass URLs, and syzygy fetches them, extracts their
+text, and cites each span as `web:<url>` with offsets into that text:
+
+```sh
+bun run start --prompt "This domain is for use" --url https://example.com/
+```
+
+There is no web search: syzygy fetches only the URLs you give it. See
+[Web lane](#web-lane) for the limits.
+
 Index a large corpus once and load it on later runs, with no re-tokenizing or
 re-sorting:
 
@@ -105,6 +115,10 @@ curl -s localhost:8787/generate \
 
 The response is the full result object: text, every emitted span with its source
 offsets, matched context length, score, and per-head breakdown.
+
+The server fetches pages only if you start it with `--allow-web`. Then
+`/generate` takes `"urls": [...]`, and the response adds
+`web: { pages, errors }`, with each page's extracted text.
 
 ## How it works
 
@@ -165,6 +179,7 @@ prompt ──► tokenize ──► longest suffix match per store (suffix array
 | Math      | Exact BigInt rational arithmetic behind a small parser. No `eval`.                         |
 | Synthesis | Enumerates candidate programs, keeps the simplest that fits every example.                 |
 | Code      | Retrieves candidate implementations, runs them in an isolated subprocess, first pass wins. |
+| Web       | Fetches the URLs you give it; their text becomes a copy-boosted store cited by URL.        |
 
 By default the code lane is not a sandbox. It runs each candidate in a Bun
 subprocess with a temp working directory, no inherited secrets in its
@@ -190,6 +205,33 @@ const verified = await verifyCode(candidates, tests, runner);
 
 bubblewrap needs `bwrap` on `PATH` and unprivileged user namespaces; on
 Ubuntu, install it with `apt-get install bubblewrap`. See [DESIGN.md](DESIGN.md).
+
+### Web lane
+
+The web lane is the only part of syzygy that uses the network, so it is off
+until you pass URLs (`--url`, `fetchPages`) or start the server with
+`--allow-web`. Each fetch:
+
+- uses http or https only, and refuses URLs with a user name or password;
+- sends no cookies, credentials or referrer;
+- accepts `text/html`, `application/xhtml+xml` and `text/plain` only;
+- reads at most 2 MiB, follows at most 5 redirects, and stops after 10 s;
+- refuses private, loopback, link-local and other non-public addresses,
+  including on every redirect (`--allow-private` or
+  `blockPrivateAddresses: false` turns this off).
+
+The address check stops a caller from making syzygy fetch internal services
+(server-side request forgery). It is complete only where the runtime can
+resolve host names: Node, Bun and Deno. In browsers and Workers it can catch
+only IP literals and `localhost`; pass a `lookup` function to resolve names
+there. The check resolves the name before the fetch, and the fetch resolves
+it again, so a DNS server that changes its answer in between (DNS rebinding)
+can get past it. Put an egress firewall in front of a public server.
+
+HTML becomes text without a parser dependency: scripts, styles, `<nav>` and
+similar are dropped, block elements become paragraph breaks. It does not run
+JavaScript or apply CSS, so pages built by scripts come out empty and hidden
+text stays. Headers, footers and sidebars that are not `<nav>` stay too.
 
 ## Library use
 
@@ -246,9 +288,14 @@ Some features need more than the core. Where they are missing, they throw an
 error that names what is missing, such as `Store.save needs node:fs/promises`
 or `needs Bun`. Importing syzygy needs neither.
 
-| Every runtime, browsers and Workers included                                                                                                                  | Node, Bun and Deno                                                                           | Bun only                                                                                                                    |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `Engine`, `Store` and `ShardedStore` in memory (`toBytes`, `fromBytes`, `buildShards`), math, synthesis, `createHandler`, `createSyzygy` from `syzygy/ai-sdk` | Files: `save`, `load` and `indexFilesIn`. The rest of `syzygy/ai-sdk`, such as `syzygyTools` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
+| Every runtime, browsers and Workers included                                                                                                                                | Node, Bun and Deno                                                                           | Bun only                                                                                                                    |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `Engine`, `Store` and `ShardedStore` in memory (`toBytes`, `fromBytes`, `buildShards`), math, synthesis, `fetchPages`, `createHandler`, `createSyzygy` from `syzygy/ai-sdk` | Files: `save`, `load` and `indexFilesIn`. The rest of `syzygy/ai-sdk`, such as `syzygyTools` | The CLI and `--serve`, the code lane (`verifyCode`, `selectCodeRunner` and `syzygyTools` with `code: true`), `mmap` loading |
+
+`fetchPages` checks resolved addresses only on Node, Bun and Deno (see
+[Web lane](#web-lane)). In a browser, a page can fetch only what CORS
+allows, and the browser hides redirect targets, so a URL that redirects
+fails with `redirect-hidden`; pass the final URL.
 
 `mmap` loading also does not work on Windows, even under Bun. To ship an index
 to a browser or Worker, fetch the bytes and pass them to `Store.fromBytes`.
@@ -277,6 +324,26 @@ Options include:
   1.2, copy 1, anti-loop 2.5. Lower continuity to stitch from shorter
   matches more often.
 - `contextDocuments`.
+
+Fetch pages into a temporary web store. Each document's id is the page's
+final URL, and `page.text` is the text its spans' offsets point into:
+
+```ts
+import { fetchPages } from "syzygy";
+
+const web = await fetchPages(["https://example.com/"]);
+const result = engine.generate("This domain is for use", {
+  webDocuments: web.documents,
+});
+const span = result.spans[0]; // span.source: { store: "web", document: "https://example.com/", ... }
+const page = web.pages.find((p) => p.finalUrl === span.source.document)!;
+page.text.slice(span.source.start, span.source.end) === span.quote; // true
+```
+
+A URL that fails does not throw: it is listed in `web.errors` with a code
+such as `blocked-address`, `too-large` or `timeout`. Options set the limits
+(`maxBytes`, `timeoutMs`, `maxRedirects`, `maxPages`,
+`blockPrivateAddresses`) and can supply `fetch` and `lookup`.
 
 Save a store and load it later instead of rebuilding it:
 
@@ -358,6 +425,10 @@ await generateText({
   prompt: "What happens when the tide comes in? Cite the source.",
 });
 ```
+
+There is no web tool yet. A model could pick URLs from untrusted text, so
+fetch pages yourself with `fetchPages` and pass `web.documents` to the
+engine.
 
 They also work with syzygy as the model: "what is 2/3 + 5/7?" calls
 `exactMath` and answers "2/3 + 5/7 = 29/21". Syzygy handles its own tools a
@@ -485,8 +556,8 @@ to about 5.8k tokens/s and sampling to about 11.4k.
 - **Exact where it counts.** Math is exact rational arithmetic ("29/21", not
   1.38...). Synthesized programs fit every example given, and code is only
   returned after it passes every test.
-- **Cheap and private.** No GPU, no API key, no network, no weights to
-  download, no dependencies in the core. Tens of thousands of tokens per
+- **Cheap and private.** No GPU, no API key, no weights to download, no
+  dependencies in the core, and no network unless you pass URLs. Tens of thousands of tokens per
   second on one CPU core (see [Performance](#performance)).
 - **Deterministic and inspectable.** Greedy decoding (temperature 0) gives
   the same output every time. Every span reports its per-head scores, and the
