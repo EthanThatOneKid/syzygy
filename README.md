@@ -302,8 +302,26 @@ at any folder of your own to reproduce the numbers. Each step emits a whole
 span, about 9 tokens on average. The table is from v0.2.1. Runs of v0.3 interleaved
 with v0.2.1 were within noise.
 
-The index lives in the JS heap. Indexing 1M tokens of synthetic text took
-about 1s and roughly 140 MB, so plan on 100+ MB per million tokens.
+A saved index loads more than 10 times faster than it builds. `bun run bench`
+also saves the index, loads it back, and runs generation on the loaded copy;
+its output digests match a freshly built index. Medians of three runs on the
+same machine, which was busy with other work, so build times varied (7 to 14s
+for the 5.3M-token corpus):
+
+| Corpus                 |    Tokens | Index build | Index load | Index file |
+| ---------------------- | --------: | ----------: | ---------: | ---------: |
+| `examples/corpus`      |       807 |      <0.01s |      0.01s |      22 KB |
+| synthetic, 2,000 files | 1,069,691 |       1.19s |      0.10s |    26.6 MB |
+| synthetic, 8,000 files | 5,304,744 |       9.25s |      0.66s |   131.7 MB |
+
+The synthetic corpora are random sentences over a 20,000-word Zipf vocabulary,
+a third of the files with CRLF line endings. The file takes about 25 bytes per
+token: 20 for the token arrays, the rest for the text.
+
+The index lives in the JS heap. Measured after garbage collection on the
+synthetic corpora, a built index takes about 50 MB per million tokens and a
+loaded one about 30 MB. Before index files, tokens were stored as objects, and a
+built index took about 115 to 120 MB per million tokens.
 
 Throughput falls slowly as the corpus grows, because lookups are binary
 searches over the suffix array. Before v0.2.1, each lookup copied every
@@ -351,10 +369,12 @@ to about 5.8k tokens/s and sampling to about 11.4k.
   `_`, with an optional contraction ("don't").
   Accented letters and non-Latin scripts are split into single characters
   ("café" is `caf` + `é`), so matching in other languages is poor.
-- **In memory and rebuilt every run.** The index isn't saved; a 14M-token
-  corpus takes about 43s to index at startup and lives in the heap
-  ([#28](https://github.com/EthanThatOneKid/syzygy/issues/28)). A trillion-token corpus would need an FM-index and
-  memory-mapped shards ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
+- **In memory.** An index can be saved and loaded
+  ([#28](https://github.com/EthanThatOneKid/syzygy/issues/28)); on 5.3M
+  tokens, loading took 0.66s against 9.25s to build. A loaded index still
+  lives in the heap, about 30 MB per million tokens. A trillion-token corpus
+  would need an FM-index and memory-mapped shards
+  ([#27](https://github.com/EthanThatOneKid/syzygy/issues/27)).
 - **The code lane is not a sandbox.** It isolates the process only; see
   [Lanes](#lanes) and [#33](https://github.com/EthanThatOneKid/syzygy/issues/33).
 - **Narrow lanes.** Math has no variables or functions. Synthesis picks from
