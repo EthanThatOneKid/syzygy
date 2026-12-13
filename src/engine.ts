@@ -69,6 +69,14 @@ export interface GenerateOptions {
   temperature?: number;
   /** Seed for sampling, so a run is reproducible. Default 1. */
   seed?: number;
+  /**
+   * How many span sequences to keep at each step. 1 (default) is greedy
+   * decoding, or sampling when temperature is above 0. Above 1, each beam
+   * is extended by its best spans, beams are ranked by token-weighted mean
+   * span score, and the best beam is returned. Beam search is
+   * deterministic, so temperature and seed are ignored when it is on.
+   */
+  beamWidth?: number;
   weights?: Partial<HeadWeights>;
   /**
    * Caller-supplied documents indexed on the fly as the "context" store.
@@ -119,6 +127,7 @@ export class Engine {
     const minMatch = options.minMatch ?? 2;
     const maxMatch = options.maxMatch ?? 24;
     const temperature = options.temperature ?? 0;
+    const beamWidth = Math.max(1, Math.floor(options.beamWidth ?? 1));
     const weights = { ...DEFAULT_WEIGHTS, ...options.weights };
     const random = mulberry32(options.seed ?? 1);
 
@@ -127,91 +136,94 @@ export class Engine {
       : this.stores;
 
     const promptKeywords = keywords(prompt);
-    const context = tokenValues(prompt);
-    const emittedTexts: string[] = [];
-    const emittedValues: string[] = [];
-    const emittedSpanKeys = new Set<string>();
-    const spans: EmittedSpan[] = [];
-    let stopReason: StopReason = "max-tokens";
-    let text = "";
-
-    while (emittedValues.length < maxTokens) {
-      const candidates = this.#candidates(
-        stores,
-        context,
-        minMatch,
-        maxMatch,
-        Math.min(spanTokens, maxTokens - emittedValues.length),
-      );
-      if (candidates.length === 0) {
-        stopReason = "insufficient-coverage";
-        break;
+    // Candidates depend only on the last maxMatch context tokens and the
+    // token budget, so beams that reach the same tail share one lookup.
+    const lookups = new Map<string, CandidateSpan[]>();
+    const candidatesFor = (beam: Beam): CandidateSpan[] => {
+      const budget = Math.min(spanTokens, maxTokens - beam.values.length);
+      const tail = beam.context.slice(-maxMatch);
+      const key = budget + "\u0001" + tail.join("\u0000");
+      let found = lookups.get(key);
+      if (!found) {
+        found = this.#candidates(stores, tail, minMatch, maxMatch, budget);
+        lookups.set(key, found);
       }
+      return found;
+    };
 
-      const maxOccurrences = Math.max(...candidates.map((c) => c.occurrences));
-      const scored = candidates.map((candidate) => {
-        const heads = scoreHeads(
-          candidate,
-          promptKeywords,
-          emittedValues,
-          emittedSpanKeys,
-          maxMatch,
-          maxOccurrences,
+    let beams: Beam[] = [
+      {
+        context: tokenValues(prompt),
+        texts: [],
+        values: [],
+        spanKeys: new Set(),
+        spans: [],
+        text: "",
+        stopReason: null,
+        weighted: 0,
+      },
+    ];
+
+    while (beams.some((beam) => beam.stopReason === null)) {
+      const next: Beam[] = [];
+      for (const beam of beams) {
+        if (beam.stopReason !== null) {
+          next.push(beam);
+          continue;
+        }
+        const candidates = candidatesFor(beam);
+        if (candidates.length === 0) {
+          next.push({ ...beam, stopReason: "insufficient-coverage" });
+          continue;
+        }
+
+        // Every beam scores against its own history, so anti-loop sees
+        // only what that beam has emitted.
+        const maxOccurrences = Math.max(
+          ...candidates.map((c) => c.occurrences),
         );
-        const score =
-          weights.continuity * heads.continuity +
-          weights.frequency * heads.frequency +
-          weights.relevance * heads.relevance +
-          weights.copy * heads.copy -
-          weights.antiLoop * heads.antiLoop;
-        return { candidate, heads, score };
-      });
-      scored.sort((a, b) => b.score - a.score);
+        const scored = candidates.map((candidate) => {
+          const heads = scoreHeads(
+            candidate,
+            promptKeywords,
+            beam.values,
+            beam.spanKeys,
+            maxMatch,
+            maxOccurrences,
+          );
+          const score =
+            weights.continuity * heads.continuity +
+            weights.frequency * heads.frequency +
+            weights.relevance * heads.relevance +
+            weights.copy * heads.copy -
+            weights.antiLoop * heads.antiLoop;
+          return { candidate, heads, score };
+        });
+        scored.sort((a, b) => b.score - a.score);
 
-      const chosen =
-        temperature > 0 ? sample(scored, temperature, random) : scored[0];
-      const { candidate, heads, score } = chosen;
-
-      // Output is the source's own text, whitespace collapsed: exact
-      // characters ("29/21", "8.04672"), and a citation's output slice is
-      // its quote up to whitespace.
-      const spanText = collapseWhitespace(candidate.quote);
-      if (text !== "")
-        text += separator(
-          spans[spans.length - 1],
-          candidate,
-          stores,
-          emittedTexts,
-        );
-      text += spanText;
-      spans.push({
-        text: spanText,
-        quote: candidate.quote,
-        source: candidate.source,
-        matchLength: candidate.matchLength,
-        occurrences: candidate.occurrences,
-        score,
-        heads,
-      });
-      emittedSpanKeys.add(candidate.values.join(""));
-      emittedTexts.push(...candidate.texts);
-      emittedValues.push(...candidate.values);
-      context.push(...candidate.values);
-
-      const last = candidate.values[candidate.values.length - 1];
-      if (
-        (last === "." || last === "!" || last === "?") &&
-        emittedValues.length >= maxTokens
-      ) {
-        stopReason = "sentence-complete";
+        const chosen =
+          beamWidth === 1
+            ? [
+                temperature > 0
+                  ? sample(scored, temperature, random)
+                  : scored[0],
+              ]
+            : scored.slice(0, beamWidth);
+        for (const { candidate, heads, score } of chosen) {
+          next.push(extend(beam, candidate, heads, score, stores, maxTokens));
+        }
       }
+      // Stable sort: ties keep expansion order, so decoding is deterministic.
+      next.sort((a, b) => beamScore(b) - beamScore(a));
+      beams = next.slice(0, beamWidth);
     }
 
+    const best = beams[0];
     return {
-      text,
-      spans,
-      stopReason,
-      refused: spans.length === 0,
+      text: best.text,
+      spans: best.spans,
+      stopReason: best.stopReason ?? "max-tokens",
+      refused: best.spans.length === 0,
     };
   }
 
@@ -246,6 +258,87 @@ export class Engine {
     }
     return all;
   }
+}
+
+/** One partial span sequence and the decoding state it carries. */
+interface Beam {
+  /** Prompt tokens followed by every emitted token value. */
+  context: string[];
+  texts: string[];
+  values: string[];
+  spanKeys: Set<string>;
+  spans: EmittedSpan[];
+  text: string;
+  /** Null while the beam can still be extended. */
+  stopReason: StopReason | null;
+  /** Sum of each span's score times its token count. */
+  weighted: number;
+}
+
+/**
+ * A beam's score: the mean span score per emitted token. Each token is
+ * credited with the score of the span that emitted it, so a beam is never
+ * rewarded just for cutting its text into more spans, and beams of
+ * different lengths compare fairly.
+ */
+function beamScore(beam: Beam): number {
+  return beam.values.length === 0 ? 0 : beam.weighted / beam.values.length;
+}
+
+/** A new beam: `beam` with one more span. The old beam is not changed. */
+function extend(
+  beam: Beam,
+  candidate: CandidateSpan,
+  heads: HeadScores,
+  score: number,
+  stores: Store[],
+  maxTokens: number,
+): Beam {
+  // Output is the source's own text, whitespace collapsed: exact
+  // characters ("29/21", "8.04672"), and a citation's output slice is
+  // its quote up to whitespace.
+  const spanText = collapseWhitespace(candidate.quote);
+  const gap =
+    beam.text === ""
+      ? ""
+      : separator(
+          beam.spans[beam.spans.length - 1],
+          candidate,
+          stores,
+          beam.texts,
+        );
+  const values = [...beam.values, ...candidate.values];
+  const last = candidate.values[candidate.values.length - 1];
+  let stopReason: StopReason | null = null;
+  if (values.length >= maxTokens) {
+    stopReason =
+      last === "." || last === "!" || last === "?"
+        ? "sentence-complete"
+        : "max-tokens";
+  }
+  const spanKeys = new Set(beam.spanKeys);
+  spanKeys.add(candidate.values.join("\u0001"));
+  return {
+    context: [...beam.context, ...candidate.values],
+    texts: [...beam.texts, ...candidate.texts],
+    values,
+    spanKeys,
+    spans: [
+      ...beam.spans,
+      {
+        text: spanText,
+        quote: candidate.quote,
+        source: candidate.source,
+        matchLength: candidate.matchLength,
+        occurrences: candidate.occurrences,
+        score,
+        heads,
+      },
+    ],
+    text: beam.text + gap + spanText,
+    stopReason,
+    weighted: beam.weighted + score * candidate.values.length,
+  };
 }
 
 function scoreHeads(

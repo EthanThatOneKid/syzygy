@@ -6,6 +6,8 @@
  *   bun run eval --verbose    also print every case
  *   bun run eval --json       print scores as JSON (for comparing branches)
  *   bun run eval --update     write the current scores to eval/baseline.json
+ *   bun run eval --beam-width N   decode with beam search of width N
+ *                             (the baseline gates the default, width 1)
  *
  * Everything is deterministic: greedy decoding (temperature 0), fixed cases,
  * and only examples/corpus and examples/notes.md as data.
@@ -25,6 +27,8 @@ import {
 const BASELINE = "eval/baseline.json";
 const args = process.argv.slice(2);
 const verbose = args.includes("--verbose");
+const beamFlag = args.indexOf("--beam-width");
+const beamWidth = beamFlag === -1 ? undefined : Number(args[beamFlag + 1]);
 
 interface CaseResult {
   name: string;
@@ -71,7 +75,7 @@ function continuationSuite(): SuiteResult {
     ],
   ];
   const results = cases.map(([prompt, expected]) => {
-    const { text } = engine.generate(prompt, { maxTokens: 16 });
+    const { text } = engine.generate(prompt, { maxTokens: 16, beamWidth });
     return pass(prompt, text.startsWith(expected), text);
   });
 
@@ -79,6 +83,7 @@ function continuationSuite(): SuiteResult {
   const prompt = "The lighthouse keeper writes";
   const result = engine.generate(prompt, {
     maxTokens: 16,
+    beamWidth,
     contextDocuments: [notes],
   });
   results.push(
@@ -107,7 +112,7 @@ function refusalSuite(): SuiteResult {
   ];
   return suite("refusal", [
     ...uncovered.map((prompt) => {
-      const result = engine.generate(prompt);
+      const result = engine.generate(prompt, { beamWidth });
       return pass(
         `refuses ${JSON.stringify(prompt)}`,
         result.refused,
@@ -115,7 +120,7 @@ function refusalSuite(): SuiteResult {
       );
     }),
     ...covered.map((prompt) => {
-      const result = engine.generate(prompt);
+      const result = engine.generate(prompt, { beamWidth });
       return pass(
         `answers ${JSON.stringify(prompt)}`,
         !result.refused,
@@ -288,7 +293,10 @@ function agreementSuite(): SuiteResult {
       const reference = tokens
         .slice(i + promptTokens, i + promptTokens + referenceTokens)
         .map((t) => t.value);
-      const result = engine.generate(prompt, { maxTokens: referenceTokens });
+      const result = engine.generate(prompt, {
+        maxTokens: referenceTokens,
+        beamWidth,
+      });
       const output = tokenValues(result.text);
       let agreed = 0;
       while (agreed < reference.length && output[agreed] === reference[agreed])
