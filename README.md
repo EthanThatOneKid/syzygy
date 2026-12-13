@@ -204,11 +204,14 @@ To pin a version, add a tag or full commit SHA:
 and the [AI SDK integration](#vercel-ai-sdk) from `syzygy/ai-sdk`.
 
 Bun runs the TypeScript source, so it needs no build. Bun may print
-"Blocked 1 postinstall"; that is the Node build, and Bun can skip it. npm
-and pnpm compile `dist/` at install time with the `prepare` script. pnpm 10
-and later block that script until you allow it: add the `allowBuilds` entry
-that pnpm prints to `pnpm-workspace.yaml` and install again. The entry names
-the exact commit, so update it when you change the pin.
+"Blocked 1 postinstall"; that is the Node build, and Bun can skip it. For
+types under Bun, add `"customConditions": ["bun"]` to `tsconfig.json`.
+
+npm and pnpm compile `dist/` at install time with the `prepare` script.
+Recent pnpm versions (tested: 12) block that script until you allow it: add
+the `allowBuilds` entry that pnpm prints to `pnpm-workspace.yaml` and
+install again. The entry names the exact commit, so update it when you
+change the pin.
 
 Most of syzygy runs on Node 24 and Bun alike. A few features need Bun, and
 on Node they throw an error that says so:
