@@ -138,6 +138,7 @@ The server fetches pages only if you start it with `--allow-web`. Then
 ## Web UI
 
 [`web/`](web) is a page that runs the engine in your browser, with no server.
+Try it at [syzygy.etok.me](https://syzygy.etok.me).
 Type a prompt and generate. Each span of output is highlighted; pick one by
 mouse or keyboard to see its exact characters in the source document, its
 per-head scores and its match length. Refusals say so.
@@ -145,6 +146,7 @@ per-head scores and its match length. Refusals say so.
 ```sh
 bun run ui          # dev server at http://localhost:3000
 bun run ui:build    # static files in web/dist/, ready to host anywhere
+bun run ui:deploy   # build and deploy to syzygy.etok.me (wrangler.jsonc)
 ```
 
 It starts with `examples/corpus`. Add your own files, paste a document, or drop
