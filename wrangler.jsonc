@@ -1,0 +1,13 @@
+// The web UI at https://syzygy.etok.me: static files from `bun run ui:build`.
+{
+  "name": "syzygy",
+  // Personal account, which holds the etok.me zone.
+  "account_id": "395cea49f44bdda4c37840cd5ea6742a",
+  "compatibility_date": "2026-12-13",
+  "assets": {
+    "directory": "./web/dist",
+    "not_found_handling": "404-page",
+  },
+  "routes": [{ "pattern": "syzygy.etok.me", "custom_domain": true }],
+  "workers_dev": false,
+}
